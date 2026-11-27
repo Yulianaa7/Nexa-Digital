@@ -237,7 +237,7 @@
             onclick={openAddModal}
             class="px-5 py-3 bg-[#ff5a00] text-white text-[13px] uppercase font-medium hover:bg-[#e04f00] transition cursor-pointer rounded-[14px]"
           >
-            + Tambah Produk Baru
+            Tambah Produk Baru
           </button>
         </div>
       </div>

@@ -1,8 +1,8 @@
-﻿import { writable, get } from 'svelte/store';
+import { writable, get } from 'svelte/store';
 import { services as baseServices } from '../data/services';
 import { orders, invoices, showToast } from './marketplaceStore';
 import { calculatePPN, formatRupiah } from '../lib/utils/formatCurrency';
-import { createServiceApi, updateServiceApi, deleteServiceApi, fetchServicesFromApi } from '../lib/services/apiService';
+import { createServiceApi, updateServiceApi, deleteServiceApi, fetchServicesFromApi, fetchClientsFromApi } from '../lib/services/apiService';
 
 const STORAGE_PRODUCTS_KEY = 'nexa_digital_admin_products_v4';
 const STORAGE_CLIENTS_KEY = 'nexa_digital_admin_clients_v4';
@@ -236,8 +236,52 @@ export async function syncProductsWithBackend() {
   }
 }
 
+/**
+ * Sinkronisasi data klien dari database backend saat web dibuka
+ */
+export async function syncClientsWithBackend() {
+  if (typeof window === 'undefined') return;
+  try {
+    const apiClients = await fetchClientsFromApi();
+    if (Array.isArray(apiClients) && apiClients.length > 0) {
+      clients.update((current) => {
+        const existingEmails = new Set(current.map((c) => (c.email || '').toLowerCase()));
+        const newFromApi = [];
+        apiClients.forEach((u, idx) => {
+          if (!existingEmails.has((u.email || '').toLowerCase())) {
+            newFromApi.push({
+              id: `CLI-DB-${u.id || idx + 1}`,
+              name: u.name,
+              company: u.company || '-',
+              email: u.email,
+              phone: u.phone || '-',
+              serviceId: 'ui-ux-design',
+              serviceName: 'UI/UX Design',
+              package: 'Standard Retainer',
+              billingAmount: 1500000,
+              billingCycle: 'Bulanan',
+              startDate: new Date().toISOString().split('T')[0],
+              currentPeriodEnd: new Date(Date.now() + 30 * 86400000).toISOString().split('T')[0],
+              wantsRenewal: false,
+              subscriptionStatus: 'active',
+              renewalNotes: '',
+              autoInvoiceSent: false,
+              address: '-'
+            });
+          }
+        });
+        return [...newFromApi, ...current];
+      });
+      console.log(`[Nexa Admin] Berhasil memuat ${apiClients.length} klien dari database!`);
+    }
+  } catch (err) {
+    console.log('[Nexa Admin] Sync klien database offline/cached:', err.message);
+  }
+}
+
 if (typeof window !== 'undefined') {
   syncProductsWithBackend();
+  syncClientsWithBackend();
 }
 
 // Product Management Actions

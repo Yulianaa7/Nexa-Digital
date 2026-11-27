@@ -36,6 +36,10 @@ Route::prefix('auth')->group(function () {
     Route::post('/logout', [AuthController::class, 'logout'])->middleware('auth:sanctum');
 });
 
+// Clients & Users list
+Route::get('/clients', [AuthController::class, 'getClients']);
+Route::get('/users', [AuthController::class, 'getUsers']);
+
 // Services & Packages (Product Management)
 Route::get('/services', [ServiceController::class, 'index']);
 Route::get('/services/{id}', [ServiceController::class, 'show']);

@@ -21,6 +21,7 @@
     clientUser,
     logoutClient
   } from "../stores/authStore";
+  import { clients, products, syncClientsWithBackend, syncProductsWithBackend } from "../stores/adminStore";
   import { services } from "../data/services";
   import { INVOICE_TEMPLATES, buildInvoiceDataFromOrder } from "../data/invoiceTemplates";
   import InvoiceTemplateRenderer from "../components/InvoiceTemplateRenderer.svelte";
@@ -33,6 +34,8 @@
   const pegawaiAvatarUrl = "https://images.unsplash.com/photo-1500648767791-00dcc994a43e?auto=format&fit=crop&w=150&q=80";
 
   onMount(() => {
+    syncClientsWithBackend();
+    syncProductsWithBackend();
     const saved = localStorage.getItem("nexa_pegawai_theme");
     if (saved) {
       isDarkMode = saved === "dark";
@@ -95,6 +98,27 @@
     notes: "Projek resmi disepakati via konsultasi staf operasional."
   };
 
+  let selectedClientId = "";
+
+  function handleDealClientSelect(clientId) {
+    selectedClientId = clientId;
+    const target = $clients.find((c) => (c.id === clientId || c.email === clientId));
+    if (target) {
+      newDealForm.customerName = target.name || "";
+      newDealForm.customerCompany = target.company || "-";
+      newDealForm.customerEmail = target.email || "";
+      newDealForm.customerPhone = target.phone || "-";
+      newDealForm.customerAddress = target.address || "";
+      if (newDealForm.serviceName) {
+        newDealForm.projectTitle = `Projek ${newDealForm.serviceName} - ${target.name}`;
+      }
+    }
+  }
+
+  $: if ($clients && $clients.length > 0 && !selectedClientId && !newDealForm.customerName) {
+    handleDealClientSelect($clients[0].id || $clients[0].email);
+  }
+
   function handleServiceChange(e) {
     const sid = e.target.value;
     const s = services.find((srv) => srv.id === sid);
@@ -108,7 +132,7 @@
 
   async function handleCreateNewDeal() {
     if (!newDealForm.customerName.trim() || !newDealForm.customerEmail.trim()) {
-      showToast("Nama dan email klien wajib diisi!", "error");
+      showToast("Pilih data klien dari database terlebih dahulu!", "error");
       return;
     }
     if (!newDealForm.projectTitle.trim()) {
@@ -226,6 +250,40 @@
     }
   };
 
+  $: productOptions = $products && $products.length > 0
+    ? $products
+    : services.map((s) => ({
+        id: s.id,
+        name: s.name,
+        category: s.category || "Development",
+        price: s.startingPrice || 1500000
+      }));
+
+  let builderSelectedClientId = "";
+
+  function handleBuilderClientSelect(clientId) {
+    builderSelectedClientId = clientId;
+    const target = $clients.find((c) => (c.id === clientId || c.email === clientId));
+    if (target) {
+      builderInvoice.customer.name = target.name || "";
+      builderInvoice.customer.company = target.company || "-";
+      builderInvoice.customer.email = target.email || "";
+      builderInvoice.customer.phone = target.phone || "-";
+      if (target.address) {
+        builderInvoice.customer.address = target.address;
+      }
+      showToast(`Data klien ${target.name} berhasil dimuat ke template invoice!`, "info");
+    }
+  }
+
+  function handleItemProductSelect(idx, prodName) {
+    const prod = productOptions.find((p) => p.name === prodName);
+    if (!prod) return;
+    builderInvoice.items[idx].description = prod.name;
+    builderInvoice.items[idx].price = Number(prod.price) || 1500000;
+    recalculateBuilderFinancials();
+  }
+
   function recalculateBuilderFinancials() {
     const sub = builderInvoice.items.reduce(
       (acc, it) => acc + (Number(it.qty) || 1) * (Number(it.price) || 0),
@@ -240,13 +298,14 @@
   }
 
   function addItemRow() {
+    const defaultProd = (productOptions && productOptions.length > 0) ? productOptions[0] : null;
     builderInvoice.items = [
       ...builderInvoice.items,
       {
-        description: "Layanan Tambahan / Modul Ekstensi",
+        description: defaultProd ? defaultProd.name : "Layanan Tambahan / Modul Ekstensi",
         details: "Deliverables pendukung sesuai kesepakatan",
         qty: 1,
-        price: 500000
+        price: defaultProd ? Number(defaultProd.price) : 500000
       }
     ];
     recalculateBuilderFinancials();
@@ -620,7 +679,7 @@
                 class="px-5 py-3 bg-[#ff5a00] hover:bg-[#e05000] text-white font-medium text-[13px] rounded-[14px] shadow-md transition cursor-pointer flex items-center gap-2 shrink-0"
               >
                 <Icon name="plus" size={16} />
-                <span>+ Input Projek Deal Baru</span>
+                <span>Input Projek Deal Baru</span>
               </button>
             </div>
 
@@ -791,48 +850,60 @@
               </div>
 
               <div class="space-y-4">
-                <h3 class="font-semibold text-base {isDarkMode ? 'text-white' : 'text-[#09090b]'} flex items-center gap-2.5">
-                  <Icon name="user" size={18} className="text-[#ff5a00]" />
-                  <span>1. Data Identitas Klien</span>
-                </h3>
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-5">
-                  <div class="space-y-1.5">
-                    <span class="font-medium {isDarkMode ? 'text-[#a1a1aa]' : 'text-[#52525b]'} block">Nama Lengkap Klien *</span>
-                    <input
-                      type="text"
-                      bind:value={newDealForm.customerName}
-                      placeholder="Contoh: Rian Hidayat"
-                      class="w-full px-4 py-3 {isDarkMode ? 'bg-[#27272a] border-[#3f3f46] text-white placeholder-[#71717a]' : 'bg-[#fafafa] border-[#ececee] text-[#09090b]'} border rounded-[16px] focus:outline-none focus:border-[#ff5a00] font-medium"
-                    />
-                  </div>
-                  <div class="space-y-1.5">
-                    <span class="font-medium {isDarkMode ? 'text-[#a1a1aa]' : 'text-[#52525b]'} block">Nama Perusahaan / Startup</span>
-                    <input
-                      type="text"
-                      bind:value={newDealForm.customerCompany}
-                      placeholder="Contoh: PT Logistik Kita Bersama"
-                      class="w-full px-4 py-3 {isDarkMode ? 'bg-[#27272a] border-[#3f3f46] text-white placeholder-[#71717a]' : 'bg-[#fafafa] border-[#ececee] text-[#09090b]'} border rounded-[16px] focus:outline-none focus:border-[#ff5a00] font-medium"
-                    />
-                  </div>
-                  <div class="space-y-1.5">
-                    <span class="font-medium {isDarkMode ? 'text-[#a1a1aa]' : 'text-[#52525b]'} block">Email Aktif Klien *</span>
-                    <input
-                      type="email"
-                      bind:value={newDealForm.customerEmail}
-                      placeholder="klien@example.com"
-                      class="w-full px-4 py-3 {isDarkMode ? 'bg-[#27272a] border-[#3f3f46] text-white placeholder-[#71717a]' : 'bg-[#fafafa] border-[#ececee] text-[#09090b]'} border rounded-[16px] focus:outline-none focus:border-[#ff5a00] font-medium"
-                    />
-                  </div>
-                  <div class="space-y-1.5">
-                    <span class="font-medium {isDarkMode ? 'text-[#a1a1aa]' : 'text-[#52525b]'} block">Nomor WhatsApp / HP</span>
-                    <input
-                      type="text"
-                      bind:value={newDealForm.customerPhone}
-                      placeholder="+62 812-xxxx-xxxx"
-                      class="w-full px-4 py-3 {isDarkMode ? 'bg-[#27272a] border-[#3f3f46] text-white placeholder-[#71717a]' : 'bg-[#fafafa] border-[#ececee] text-[#09090b]'} border rounded-[16px] focus:outline-none focus:border-[#ff5a00] font-medium"
-                    />
-                  </div>
+                <div class="flex items-center justify-between">
+                  <h3 class="font-semibold text-base {isDarkMode ? 'text-white' : 'text-[#09090b]'} flex items-center gap-2.5">
+                    <Icon name="user" size={18} className="text-[#ff5a00]" />
+                    <span>1. Data Identitas Klien (Pilih dari Database)</span>
+                  </h3>
+                  <span class="text-[11px] px-2.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-500 font-medium">
+                    Database ({$clients.length} Klien)
+                  </span>
                 </div>
+
+                <div class="space-y-1.5">
+                  <label for="pegawai_client_select" class="font-medium {isDarkMode ? 'text-[#a1a1aa]' : 'text-[#52525b]'} block">
+                    Pilih Klien Terdaftar dari Database *
+                  </label>
+                  <select
+                    id="pegawai_client_select"
+                    bind:value={selectedClientId}
+                    on:change={(e) => handleDealClientSelect(e.target.value)}
+                    class="w-full px-4 py-3 {isDarkMode ? 'bg-[#27272a] border-[#3f3f46] text-white' : 'bg-[#fafafa] border-[#ececee] text-[#09090b]'} border rounded-[16px] focus:outline-none focus:border-[#ff5a00] font-medium cursor-pointer shadow-xs"
+                  >
+                    <option value="" disabled>-- Pilih Klien Terdaftar dari Database --</option>
+                    {#each $clients as c}
+                      <option value={c.id || c.email}>
+                        {c.name} — {c.company && c.company !== '-' ? c.company : (c.email || 'Klien')}
+                      </option>
+                    {/each}
+                  </select>
+                </div>
+
+                <!-- Kartu Info Klien Terpilih dari Database (Otomatis tanpa ketik manual) -->
+                {#if newDealForm.customerName}
+                  <div class="p-4 rounded-[20px] {isDarkMode ? 'bg-[#27272a]/60 border-[#3f3f46]' : 'bg-[#fafafa] border-[#ececee]'} border grid grid-cols-1 sm:grid-cols-2 gap-4 text-[13px] animate-fade-in">
+                    <div>
+                      <span class="text-[#71717a] text-[12px] block">Nama Lengkap Klien:</span>
+                      <span class="font-semibold {isDarkMode ? 'text-white' : 'text-[#09090b]'}">{newDealForm.customerName}</span>
+                    </div>
+                    <div>
+                      <span class="text-[#71717a] text-[12px] block">Perusahaan / Startup:</span>
+                      <span class="font-medium {isDarkMode ? 'text-[#a1a1aa]' : 'text-[#52525b]'}">{newDealForm.customerCompany || '-'}</span>
+                    </div>
+                    <div>
+                      <span class="text-[#71717a] text-[12px] block">Email Aktif Klien:</span>
+                      <span class="font-medium {isDarkMode ? 'text-[#a1a1aa]' : 'text-[#52525b]'}">{newDealForm.customerEmail}</span>
+                    </div>
+                    <div>
+                      <span class="text-[#71717a] text-[12px] block">Nomor WhatsApp / HP:</span>
+                      <span class="font-medium {isDarkMode ? 'text-[#a1a1aa]' : 'text-[#52525b]'}">{newDealForm.customerPhone || '-'}</span>
+                    </div>
+                  </div>
+                {:else}
+                  <div class="p-4 rounded-[16px] {isDarkMode ? 'bg-[#27272a]/30 border-[#3f3f46] text-[#a1a1aa]' : 'bg-[#f4f4f5] border-[#ececee] text-[#71717a]'} border text-center text-[12px]">
+                    Silakan pilih salah satu data klien di atas untuk mengisi identitas klien secara otomatis dari database.
+                  </div>
+                {/if}
               </div>
 
               <div class="space-y-4 pt-6 border-t {isDarkMode ? 'border-[#27272a]' : 'border-[#ececee]'}">
@@ -1129,7 +1200,32 @@
               </div>
 
               <div class="space-y-3 pt-3 border-t {isDarkMode ? 'border-[#27272a]' : 'border-[#ececee]'}">
-                <span class="font-semibold text-sm {isDarkMode ? 'text-white' : 'text-[#09090b]'} block">Informasi Klien</span>
+                <div class="flex items-center justify-between">
+                  <span class="font-semibold text-sm {isDarkMode ? 'text-white' : 'text-[#09090b]'} block">Informasi Klien</span>
+                  <span class="text-[11px] px-2.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-500 font-medium">
+                    Database ({$clients.length} Klien)
+                  </span>
+                </div>
+
+                <div class="space-y-1">
+                  <label for="builder_client_select" class="text-[11px] font-medium {isDarkMode ? 'text-[#a1a1aa]' : 'text-[#71717a]'} block">
+                    Pilih Klien Terdaftar dari Database:
+                  </label>
+                  <select
+                    id="builder_client_select"
+                    bind:value={builderSelectedClientId}
+                    on:change={(e) => handleBuilderClientSelect(e.target.value)}
+                    class="w-full px-3.5 py-2.5 {isDarkMode ? 'bg-[#27272a] border-[#3f3f46] text-white' : 'bg-[#fafafa] border-[#ececee] text-[#09090b]'} border rounded-[14px] font-medium text-[12px] cursor-pointer shadow-xs"
+                  >
+                    <option value="" disabled selected={!builderInvoice.customer?.name}>-- Pilih Klien Terdaftar dari Database --</option>
+                    {#each $clients as c}
+                      <option value={c.id || c.email}>
+                        {c.name} — {c.company && c.company !== '-' ? c.company : (c.email || 'Klien')}
+                      </option>
+                    {/each}
+                  </select>
+                </div>
+
                 <div class="grid grid-cols-2 gap-3">
                   <input
                     type="text"
@@ -1162,7 +1258,12 @@
 
               <div class="space-y-3 pt-3 border-t {isDarkMode ? 'border-[#27272a]' : 'border-[#ececee]'}">
                 <div class="flex justify-between items-center">
-                  <span class="font-semibold text-sm {isDarkMode ? 'text-white' : 'text-[#09090b]'}">Rincian Item & Deliverables</span>
+                  <div class="flex items-center gap-2">
+                    <span class="font-semibold text-sm {isDarkMode ? 'text-white' : 'text-[#09090b]'}">Rincian Item & Deliverables</span>
+                    <span class="text-[11px] px-2 py-0.5 rounded-full bg-blue-500/10 text-blue-500 font-medium">
+                      Pilih dari Produk Database
+                    </span>
+                  </div>
                   <button
                     type="button"
                     on:click={addItemRow}
@@ -1187,6 +1288,23 @@
                           </button>
                         {/if}
                       </div>
+
+                      <!-- Dropdown Pilih Produk dari Database -->
+                      <div class="space-y-1">
+                        <span class="text-[11px] text-[#71717a] block">Pilih Produk / Layanan dari Database:</span>
+                        <select
+                          on:change={(e) => handleItemProductSelect(idx, e.target.value)}
+                          class="w-full px-3 py-2 {isDarkMode ? 'bg-[#09090b] border-[#3f3f46] text-white' : 'bg-white border-[#ececee] text-[#09090b]'} border rounded-[12px] font-medium text-[12px] cursor-pointer shadow-xs"
+                        >
+                          <option value="" disabled selected={!item.description}>-- Pilih Produk / Layanan dari Database --</option>
+                          {#each productOptions as prod}
+                            <option value={prod.name} selected={item.description.includes(prod.name)}>
+                              {prod.name} ({prod.category || 'Layanan'}) — {formatRupiah(prod.price)}
+                            </option>
+                          {/each}
+                        </select>
+                      </div>
+
                       <input
                         type="text"
                         bind:value={item.description}

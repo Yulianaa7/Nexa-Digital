@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\User;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Validator;
@@ -340,6 +341,40 @@ class AuthController extends Controller
         return response()->json([
             'success' => true,
             'message' => 'Anda telah berhasil keluar dari sesi ini.',
+        ]);
+    }
+
+    /**
+     * Get all clients from database for selection
+     */
+    public function getClients(): JsonResponse
+    {
+        $clients = User::where('role', 'client')
+            ->orWhereNull('role')
+            ->select('id', 'name', 'email', 'company', 'phone', 'role')
+            ->orderBy('name', 'asc')
+            ->get();
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Daftar klien berhasil diambil',
+            'data' => $clients,
+        ]);
+    }
+
+    /**
+     * Get all users from database
+     */
+    public function getUsers(): JsonResponse
+    {
+        $users = User::select('id', 'name', 'email', 'company', 'phone', 'role')
+            ->orderBy('name', 'asc')
+            ->get();
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Daftar seluruh pengguna berhasil diambil',
+            'data' => $users,
         ]);
     }
 }

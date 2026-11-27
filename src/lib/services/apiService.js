@@ -212,6 +212,19 @@ export async function fetchServicesFromApi() {
 }
 
 /**
+ * Ambil seluruh klien dari Backend Laravel Database
+ */
+export async function fetchClientsFromApi() {
+  try {
+    const res = await request('/clients', { method: 'GET' });
+    return res.data || [];
+  } catch (err) {
+    console.warn('[Nexa Digital] Gagal mengambil klien dari backend API:', err.message);
+    return [];
+  }
+}
+
+/**
  * Tambah produk / layanan baru ke Backend Laravel API
  */
 export async function createServiceApi(serviceData) {

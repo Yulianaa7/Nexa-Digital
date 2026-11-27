@@ -7,7 +7,8 @@
     updatePaymentStatusByAdmin,
     navigateTo,
     formatRupiah,
-    showToast
+    showToast,
+    createNewOrder
   } from "../stores/marketplaceStore";
   import {
     products,
@@ -22,8 +23,10 @@
     deleteClient,
     toggleClientRenewal,
     sendAutoInvoiceToClient,
-    sendBatchAutoInvoices
+    sendBatchAutoInvoices,
+    syncClientsWithBackend
   } from "../stores/adminStore";
+  import { services } from "../data/services";
   import StatusBadge from "../components/StatusBadge.svelte";
   import Icon from "../components/Icon.svelte";
   import {
@@ -46,6 +49,7 @@
   const adminAvatarUrl = "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80";
 
   onMount(() => {
+    syncClientsWithBackend();
     const savedTheme = localStorage.getItem("nexa_admin_theme");
     if (savedTheme) {
       isDarkMode = savedTheme === "dark";
@@ -64,6 +68,9 @@
   let statusFilter = "all";
   let productSearchQuery = "";
   let productCategoryFilter = "all";
+  let productViewMode = "grid"; // Pilihan: 'grid' (Kotak) | 'list' (Horizontal)
+  let productCurrentPage = 1;
+  let productItemsPerPage = 6; // Minimal 6 produk per halaman (pas untuk 2 baris x 3 kolom)
   let clientSearchQuery = "";
   let clientFilter = "all";
 
@@ -136,7 +143,7 @@
     return matchSearch && matchStatus;
   });
 
-  // Filtered Products
+  // Filtered & Paginated Products
   $: filteredProducts = $products.filter((p) => {
     const matchSearch =
       p.name.toLowerCase().includes(productSearchQuery.toLowerCase()) ||
@@ -145,6 +152,15 @@
     const matchCat = productCategoryFilter === "all" || p.category === productCategoryFilter;
     return matchSearch && matchCat;
   });
+
+  $: totalProductPages = Math.max(1, Math.ceil(filteredProducts.length / productItemsPerPage));
+  $: if (productCurrentPage > totalProductPages) {
+    productCurrentPage = totalProductPages;
+  }
+  $: paginatedProducts = filteredProducts.slice(
+    (productCurrentPage - 1) * productItemsPerPage,
+    productCurrentPage * productItemsPerPage
+  );
 
   // Filtered Clients
   $: filteredClients = $clients.filter((c) => {
@@ -231,6 +247,7 @@
     } else {
       addProduct(productForm);
       currentAdminTab = "products";
+      productCurrentPage = 1;
     }
     showProductModal = false;
   }
@@ -352,6 +369,201 @@
     selectedOrderId.set(orderId);
     navigateTo("invoice", { orderId });
   }
+
+  // ==================== MODAL: TAMBAH PESANAN BARU (ADMIN) ====================
+  let showNewOrderModal = false;
+  let isSubmittingOrder = false;
+  let selectedClientId = "";
+  let selectedProductId = "";
+  let availablePackages = [];
+
+  let newOrderForm = {
+    customerName: "",
+    customerEmail: "",
+    customerPhone: "",
+    customerCompany: "",
+    serviceId: "",
+    serviceName: "",
+    packageId: "standard",
+    packageName: "Standard",
+    price: 1500000,
+    discount: 0,
+    deliveryDays: 7,
+    paymentMethod: "Bank Transfer BCA",
+    paymentStatus: "PAID",
+    projectStatus: "Sedang Dikerjakan",
+    projectTitle: "",
+    projectDescription: "",
+    notes: ""
+  };
+
+  $: calculatedTaxable = Math.max(0, (Number(newOrderForm.price) || 0) - (Number(newOrderForm.discount) || 0));
+  $: calculatedTax = Math.round(calculatedTaxable * 0.11);
+  $: calculatedTotal = calculatedTaxable + calculatedTax;
+
+  function openNewOrderModal() {
+    selectedClientId = "";
+    selectedProductId = "";
+    availablePackages = [];
+
+    newOrderForm = {
+      customerName: "",
+      customerEmail: "",
+      customerPhone: "",
+      customerCompany: "",
+      serviceId: "",
+      serviceName: "",
+      packageId: "standard",
+      packageName: "Standard",
+      price: 1500000,
+      discount: 0,
+      deliveryDays: 7,
+      paymentMethod: "Bank Transfer BCA",
+      paymentStatus: "PAID",
+      projectStatus: "Sedang Dikerjakan",
+      projectTitle: "",
+      projectDescription: "",
+      notes: ""
+    };
+
+    if ($clients && $clients.length > 0) {
+      handleClientSelect($clients[0].id || $clients[0].email);
+    }
+
+    if ($products && $products.length > 0) {
+      handleProductSelect($products[0].id);
+    }
+
+    showNewOrderModal = true;
+  }
+
+  function handleClientSelect(clientId) {
+    selectedClientId = clientId;
+    const target = $clients.find((c) => (c.id === clientId || c.email === clientId));
+    if (target) {
+      newOrderForm.customerName = target.name || "";
+      newOrderForm.customerEmail = target.email || "";
+      newOrderForm.customerPhone = target.phone || "-";
+      newOrderForm.customerCompany = target.company || "-";
+      if (newOrderForm.serviceName) {
+        newOrderForm.projectTitle = `Proyek ${newOrderForm.serviceName} - ${target.name}`;
+      }
+    }
+  }
+
+  function handleProductSelect(prodId) {
+    selectedProductId = prodId;
+    const prod = $products.find((p) => p.id === prodId);
+    if (!prod) return;
+
+    newOrderForm.serviceId = prod.id;
+    newOrderForm.serviceName = prod.name;
+    newOrderForm.price = Number(prod.price) || 1500000;
+
+    const srv = services.find((s) => s.id === prod.id || s.name.toLowerCase() === prod.name.toLowerCase());
+    if (srv && Array.isArray(srv.packages) && srv.packages.length > 0) {
+      availablePackages = srv.packages;
+      const defaultPkg = srv.packages.find((p) => p.id === 'standard') || srv.packages[0];
+      newOrderForm.packageId = defaultPkg.id;
+      newOrderForm.packageName = defaultPkg.name;
+      newOrderForm.price = Number(defaultPkg.price) || Number(prod.price) || 1500000;
+    } else {
+      availablePackages = [
+        { id: "basic", name: "Basic", price: Math.round(prod.price * 0.7) },
+        { id: "standard", name: "Standard", price: prod.price },
+        { id: "premium", name: "Premium", price: Math.round(prod.price * 1.5) }
+      ];
+      newOrderForm.packageId = "standard";
+      newOrderForm.packageName = "Standard";
+      newOrderForm.price = prod.price;
+    }
+
+    if (newOrderForm.customerName) {
+      newOrderForm.projectTitle = `Proyek ${prod.name} - ${newOrderForm.customerName}`;
+    } else {
+      newOrderForm.projectTitle = `Proyek ${prod.name}`;
+    }
+  }
+
+  function handlePackageSelect(pkgId) {
+    const pkg = availablePackages.find((p) => p.id === pkgId);
+    if (pkg) {
+      newOrderForm.packageId = pkg.id;
+      newOrderForm.packageName = pkg.name;
+      if (pkg.price) {
+        newOrderForm.price = Number(pkg.price);
+      }
+    }
+  }
+
+  async function handleCreateOrderSubmit() {
+    if (!newOrderForm.customerName.trim() || !newOrderForm.customerEmail.trim()) {
+      showToast("Silakan pilih data klien yang terdaftar di database terlebih dahulu!", "error");
+      return;
+    }
+    if (!newOrderForm.serviceId) {
+      showToast("Silakan pilih data produk / layanan dari database terlebih dahulu!", "error");
+      return;
+    }
+
+    if (!newOrderForm.projectTitle.trim()) {
+      newOrderForm.projectTitle = `Proyek ${newOrderForm.serviceName} - ${newOrderForm.customerName}`;
+    }
+
+    isSubmittingOrder = true;
+    try {
+      const taxable = Math.max(0, Number(newOrderForm.price) - Number(newOrderForm.discount));
+      const tax = Math.round(taxable * 0.11);
+      const total = taxable + tax;
+
+      const payload = {
+        serviceId: newOrderForm.serviceId,
+        serviceName: newOrderForm.serviceName,
+        packageId: newOrderForm.packageId,
+        packageName: newOrderForm.packageName,
+        customerName: newOrderForm.customerName,
+        customerEmail: newOrderForm.customerEmail,
+        customerPhone: newOrderForm.customerPhone,
+        customerCompany: newOrderForm.customerCompany,
+        customer: {
+          name: newOrderForm.customerName,
+          email: newOrderForm.customerEmail,
+          phone: newOrderForm.customerPhone,
+          company: newOrderForm.customerCompany
+        },
+        price: Number(newOrderForm.price),
+        discount: Number(newOrderForm.discount) || 0,
+        tax: tax,
+        total: total,
+        deliveryDays: Number(newOrderForm.deliveryDays) || 7,
+        paymentMethod: newOrderForm.paymentMethod,
+        paymentStatus: newOrderForm.paymentStatus,
+        projectStatus: newOrderForm.projectStatus,
+        progress: newOrderForm.projectStatus === "Selesai" ? 100 : (newOrderForm.projectStatus === "Sedang Dikerjakan" ? 25 : 0),
+        assignedTeam: "Admin Nexa Digital",
+        requirements: {
+          title: newOrderForm.projectTitle,
+          description: newOrderForm.projectDescription || `Pesanan baru layanan ${newOrderForm.serviceName} (${newOrderForm.packageName}) dibuat langsung oleh Administrator.`,
+          referenceUrl: "",
+          notes: newOrderForm.notes || "Dibuat langsung oleh Administrator melalui panel manajemen pesanan."
+        },
+        projectTitle: newOrderForm.projectTitle,
+        projectDescription: newOrderForm.projectDescription,
+        notes: newOrderForm.notes
+      };
+
+      const created = await createNewOrder(payload);
+      if (created) {
+        showToast(`Pesanan ${created.id || ''} berhasil dibuat dan disimpan ke database!`, "success");
+        showNewOrderModal = false;
+      }
+    } catch (err) {
+      console.error("Gagal menambahkan pesanan:", err);
+      showToast("Gagal menyimpan pesanan: " + (err.message || "Kesalahan server"), "error");
+    } finally {
+      isSubmittingOrder = false;
+    }
+  }
 </script>
 
 <svelte:head>
@@ -468,7 +680,7 @@
         </div>
       </div>
 
-      <!-- Horizontal Navigation Tabs & Actions (Dipindah ke Sisi Kanan) -->
+      <!-- Horizontal Navigation Tabs & Actions -->
       <div class="flex flex-col md:flex-row items-center gap-4 w-full md:w-auto justify-end">
         <nav class="flex items-center gap-1.5 overflow-x-auto w-full md:w-auto pb-1 md:pb-0 text-[13px] font-medium">
           <button
@@ -739,7 +951,7 @@
         </div>
       {/if}
 
-      <!-- TAB 2: PRODUCTS -->
+      <!-- TAB 2: PRODUCTS (DENGAN VIEW KOTAK/HORIZONTAL & PAGINATION NEXT/BACK) -->
       {#if currentAdminTab === "products"}
         <div class="{isDarkMode ? 'bg-[#18181b] border-[#27272a]' : 'bg-white border-[#ececee]'} border p-8 rounded-[36px] shadow-xs space-y-6 transition-colors">
           <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b {isDarkMode ? 'border-[#27272a]' : 'border-[#ececee]'} pb-6">
@@ -754,90 +966,249 @@
               class="px-5 py-3 bg-[#ff5a00] hover:bg-[#e05000] text-white font-semibold text-[13px] rounded-[14px] shadow-md transition cursor-pointer flex items-center gap-2 shrink-0"
             >
               <Icon name="plus" size={16} />
-              <span>+ Tambah Produk</span>
+              <span>Tambah Produk</span>
             </button>
           </div>
 
-          <!-- Search & Filter Bar -->
-          <div class="flex flex-col sm:flex-row items-center gap-3.5 text-[13px]">
+          <!-- Search, Filter, Per-Page & View Switcher Bar -->
+          <div class="flex flex-col lg:flex-row items-center gap-3.5 text-[13px]">
             <div class="relative flex-1 w-full">
               <Icon name="search" size={16} className="absolute left-3.5 top-3.5 text-[#71717a]" />
               <input
                 type="text"
                 placeholder="Cari nama produk atau kategori..."
                 bind:value={productSearchQuery}
+                on:input={() => (productCurrentPage = 1)}
                 class="w-full pl-10 pr-4 py-3 {isDarkMode ? 'bg-[#27272a] border-[#3f3f46] text-white placeholder-[#71717a]' : 'bg-[#fafafa] border-[#ececee] text-[#09090b]'} border rounded-[16px] focus:outline-none focus:border-[#ff5a00] font-medium"
               />
             </div>
-            <select
-              bind:value={productCategoryFilter}
-              class="w-full sm:w-auto px-4 py-3 {isDarkMode ? 'bg-[#27272a] border-[#3f3f46] text-white' : 'bg-[#fafafa] border-[#ececee] text-[#09090b]'} border rounded-[16px] font-semibold focus:outline-none focus:border-[#ff5a00] cursor-pointer"
-            >
-              <option value="all">Semua Kategori</option>
-              <option value="Design">UI/UX Design</option>
-              <option value="Development">Web Development</option>
-              <option value="Mobile App">Mobile App</option>
-              <option value="DevOps">Cloud & DevOps</option>
-            </select>
+
+            <div class="flex flex-wrap sm:flex-nowrap items-center gap-3 w-full lg:w-auto">
+              <select
+                bind:value={productCategoryFilter}
+                on:change={() => (productCurrentPage = 1)}
+                class="flex-1 sm:w-auto px-4 py-3 {isDarkMode ? 'bg-[#27272a] border-[#3f3f46] text-white' : 'bg-[#fafafa] border-[#ececee] text-[#09090b]'} border rounded-[16px] font-semibold focus:outline-none focus:border-[#ff5a00] cursor-pointer"
+              >
+                <option value="all">Semua Kategori</option>
+                <option value="Design">UI/UX Design</option>
+                <option value="Development">Web Development</option>
+                <option value="Mobile App">Mobile App</option>
+                <option value="DevOps">Cloud & DevOps</option>
+              </select>
+
+              <!-- Jumlah Tampil per Halaman
+              <select
+                bind:value={productItemsPerPage}
+                on:change={() => (productCurrentPage = 1)}
+                title="Jumlah produk per halaman"
+                class="px-3.5 py-3 {isDarkMode ? 'bg-[#27272a] border-[#3f3f46] text-white' : 'bg-[#fafafa] border-[#ececee] text-[#09090b]'} border rounded-[16px] font-semibold focus:outline-none focus:border-[#ff5a00] cursor-pointer"
+              >
+                <option value={6}>6 / hal</option>
+                <option value={9}>9 / hal</option>
+                <option value={12}>12 / hal</option>
+              </select> -->
+
+              <!-- View Mode Toggle (Kotak vs Horizontal) -->
+              <div class="flex items-center p-1 {isDarkMode ? 'bg-[#27272a] border-[#3f3f46]' : 'bg-[#fafafa] border-[#ececee]'} border rounded-[16px] shrink-0">
+                <button
+                  type="button"
+                  on:click={() => (productViewMode = "grid")}
+                  title="Tampilan Kotak (Grid)"
+                  class="p-2 rounded-[12px] transition-all cursor-pointer flex items-center gap-1.5 {productViewMode === 'grid' ? 'bg-[#ff5a00] text-white shadow-xs' : (isDarkMode ? 'text-[#a1a1aa] hover:text-white' : 'text-[#71717a] hover:text-[#09090b]')}"
+                >
+                  <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/></svg>
+                </button>
+                <button
+                  type="button"
+                  on:click={() => (productViewMode = "list")}
+                  title="Tampilan Horizontal (List)"
+                  class="p-2 rounded-[12px] transition-all cursor-pointer flex items-center gap-1.5 {productViewMode === 'list' ? 'bg-[#ff5a00] text-white shadow-xs' : (isDarkMode ? 'text-[#a1a1aa] hover:text-white' : 'text-[#71717a] hover:text-[#09090b]')}"
+                >
+                  <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="8" x2="21" y1="6" y2="6"/><line x1="8" x2="21" y1="12" y2="12"/><line x1="8" x2="21" y1="18" y2="18"/><line x1="3" x2="3.01" y1="6" y2="6"/><line x1="3" x2="3.01" y1="12" y2="12"/><line x1="3" x2="3.01" y1="18" y2="18"/></svg>
+                </button>
+              </div>
+            </div>
           </div>
 
-          <!-- Products Grid -->
-          <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
-            {#each filteredProducts as prod}
-              <div class="{isDarkMode ? 'bg-[#27272a]/40 border-[#27272a]' : 'bg-[#fafafa] border-[#ececee]'} border p-6 rounded-[28px] shadow-xs space-y-4 flex flex-col justify-between transition-colors">
-                <div class="space-y-3">
-                  <div class="flex items-center justify-between">
-                    <span class="px-3 py-1 {isDarkMode ? 'bg-[#27272a] text-[#f4f4f5]' : 'bg-white border border-[#ececee] text-[#09090b]'} text-[11px] font-semibold rounded-[12px] uppercase">
-                      {prod.category}
-                    </span>
-                    <button
-                      type="button"
-                      on:click={() => toggleProductStatus(prod.id)}
-                      class="px-3 py-1 text-[11px] font-semibold rounded-[12px] border transition cursor-pointer {prod.status === 'active' ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' : 'bg-[#27272a] text-[#71717a] border-[#3f3f46]'}"
-                    >
-                      {prod.status === "active" ? "Aktif" : "Draft"}
-                    </button>
+          <!-- Empty State -->
+          {#if filteredProducts.length === 0}
+            <div class="py-16 text-center space-y-2 border {isDarkMode ? 'border-[#27272a] bg-[#27272a]/20' : 'border-[#ececee] bg-[#fafafa]'} rounded-[28px]">
+              <p class="font-semibold {isDarkMode ? 'text-white' : 'text-[#09090b]'}">Tidak ada produk ditemukan</p>
+              <p class="text-[13px] text-[#71717a]">Coba ubah kata kunci pencarian atau filter kategori.</p>
+            </div>
+          {:else if productViewMode === "grid"}
+            <!-- ==================== TAMPILAN KOTAK (GRID VIEW) ==================== -->
+            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+              {#each paginatedProducts as prod}
+                <div class="{isDarkMode ? 'bg-[#27272a]/40 border-[#27272a] hover:border-[#3f3f46]' : 'bg-[#fafafa] border-[#ececee] hover:border-[#d4d4d8]'} border p-6 rounded-[28px] shadow-xs space-y-4 flex flex-col justify-between transition-all">
+                  <div class="space-y-3">
+                    <div class="flex items-center justify-between">
+                      <span class="px-3 py-1 {isDarkMode ? 'bg-[#27272a] text-[#f4f4f5]' : 'bg-white border border-[#ececee] text-[#09090b]'} text-[11px] font-semibold rounded-[12px] uppercase">
+                        {prod.category}
+                      </span>
+                      <button
+                        type="button"
+                        on:click={() => toggleProductStatus(prod.id)}
+                        class="px-3 py-1 text-[11px] font-semibold rounded-[12px] border transition cursor-pointer {prod.status === 'active' ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' : 'bg-[#27272a] text-[#71717a] border-[#3f3f46]'}"
+                      >
+                        {prod.status === "active" ? "Aktif" : "Draft"}
+                      </button>
+                    </div>
+
+                    <h3 class="font-semibold text-lg {isDarkMode ? 'text-white' : 'text-[#09090b]'}">{prod.name}</h3>
+                    <p class="text-[13px] {isDarkMode ? 'text-[#a1a1aa]' : 'text-[#52525b]'} line-clamp-2">{prod.tagline}</p>
+
+                    <div class="p-4 {isDarkMode ? 'bg-[#09090b] border-[#3f3f46]' : 'bg-white border-[#ececee]'} rounded-[20px] border space-y-1">
+                      <div class="flex items-baseline justify-between text-[13px]">
+                        <span class="{isDarkMode ? 'text-[#a1a1aa]' : 'text-[#71717a]'} font-medium">Harga / Retainer:</span>
+                        <div class="text-right">
+                          <span class="font-semibold font-mono {isDarkMode ? 'text-white' : 'text-[#09090b]'}">{formatRupiah(prod.price)}</span>
+                          <span class="text-[11px] {isDarkMode ? 'text-[#a1a1aa]' : 'text-[#71717a]'}">/{prod.billingCycle || "Bulan"}</span>
+                        </div>
+                      </div>
+                      <div class="text-[12px] text-[#ff5a00] font-medium">
+                        SLA: {prod.sla}
+                      </div>
+                    </div>
                   </div>
 
-                  <h3 class="font-semibold text-lg {isDarkMode ? 'text-white' : 'text-[#09090b]'}">{prod.name}</h3>
-                  <p class="text-[13px] {isDarkMode ? 'text-[#a1a1aa]' : 'text-[#52525b]'}">{prod.tagline}</p>
+                  <div class="pt-4 border-t {isDarkMode ? 'border-[#3f3f46]' : 'border-[#ececee]'} flex items-center justify-between text-[13px]">
+                    <span class="text-[#71717a] text-[12px]">{prod.activeSubscribers || 0} Klien aktif</span>
+                    <div class="flex items-center gap-2">
+                      <button
+                        type="button"
+                        on:click={() => openEditProductModal(prod)}
+                        class="px-3.5 py-2 {isDarkMode ? 'bg-[#27272a] hover:bg-[#3f3f46] text-[#f4f4f5]' : 'bg-white hover:bg-[#fafafa] border border-[#ececee] text-[#18181b]'} font-medium rounded-[12px] text-[12px] transition cursor-pointer shadow-xs"
+                      >
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        on:click={() => deleteProduct(prod.id)}
+                        class="px-3.5 py-2 bg-rose-500/10 hover:bg-rose-500/20 text-rose-500 font-medium rounded-[12px] text-[12px] transition cursor-pointer"
+                      >
+                        Hapus
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              {/each}
+            </div>
+          {:else}
+            <!-- ==================== TAMPILAN HORIZONTAL (LIST VIEW) ==================== -->
+            <div class="space-y-3.5">
+              {#each paginatedProducts as prod}
+                <div class="{isDarkMode ? 'bg-[#27272a]/40 border-[#27272a] hover:border-[#3f3f46]' : 'bg-[#fafafa] border-[#ececee] hover:border-[#d4d4d8]'} border p-5 sm:p-6 rounded-[24px] shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-5 transition-all">
+                  
+                  <!-- Kiri: Info Produk & Kategori -->
+                  <div class="space-y-2 flex-1 min-w-0">
+                    <div class="flex items-center gap-2.5 flex-wrap">
+                      <span class="px-3 py-1 {isDarkMode ? 'bg-[#27272a] text-[#f4f4f5]' : 'bg-white border border-[#ececee] text-[#09090b]'} text-[11px] font-semibold rounded-[10px] uppercase">
+                        {prod.category}
+                      </span>
+                      <button
+                        type="button"
+                        on:click={() => toggleProductStatus(prod.id)}
+                        class="px-3 py-1 text-[11px] font-semibold rounded-[10px] border transition cursor-pointer {prod.status === 'active' ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' : 'bg-[#27272a] text-[#71717a] border-[#3f3f46]'}"
+                      >
+                        {prod.status === "active" ? "Aktif" : "Draft"}
+                      </button>
+                      <span class="text-[12px] text-[#71717a]">&bull; {prod.activeSubscribers || 0} Klien berlangganan</span>
+                    </div>
 
-                  <div class="p-4 {isDarkMode ? 'bg-[#09090b] border-[#3f3f46]' : 'bg-white border-[#ececee]'} rounded-[20px] border space-y-1">
-                    <div class="flex items-baseline justify-between text-[13px]">
-                      <span class="{isDarkMode ? 'text-[#a1a1aa]' : 'text-[#71717a]'} font-medium">Harga / Retainer:</span>
-                      <div class="text-right">
-                        <span class="font-semibold font-mono {isDarkMode ? 'text-white' : 'text-[#09090b]'}">{formatRupiah(prod.price)}</span>
+                    <div>
+                      <h3 class="font-semibold text-lg {isDarkMode ? 'text-white' : 'text-[#09090b]'} truncate">{prod.name}</h3>
+                      <p class="text-[13px] {isDarkMode ? 'text-[#a1a1aa]' : 'text-[#52525b]'} line-clamp-1">{prod.tagline}</p>
+                    </div>
+                  </div>
+
+                  <!-- Tengah & Kanan: SLA, Harga, dan Tombol Aksi -->
+                  <div class="flex flex-col sm:flex-row lg:items-center gap-4 lg:gap-8 shrink-0 border-t lg:border-t-0 pt-3 lg:pt-0 {isDarkMode ? 'border-[#3f3f46]' : 'border-[#ececee]'}">
+                    <div class="lg:text-right">
+                      <span class="text-[11px] uppercase tracking-wider text-[#71717a] block font-semibold">Kecepatan Layanan</span>
+                      <span class="text-[12px] text-[#ff5a00] font-medium">{prod.sla}</span>
+                    </div>
+
+                    <div class="px-4 py-2.5 {isDarkMode ? 'bg-[#09090b] border-[#3f3f46]' : 'bg-white border-[#ececee]'} rounded-[16px] border lg:text-right min-w-[170px]">
+                      <span class="text-[10px] uppercase tracking-wider text-[#71717a] block">Biaya Retainer</span>
+                      <div>
+                        <span class="font-semibold font-mono text-[14px] {isDarkMode ? 'text-white' : 'text-[#09090b]'}">{formatRupiah(prod.price)}</span>
                         <span class="text-[11px] {isDarkMode ? 'text-[#a1a1aa]' : 'text-[#71717a]'}">/{prod.billingCycle || "Bulan"}</span>
                       </div>
                     </div>
-                    <div class="text-[12px] text-[#ff5a00] font-medium">
-                      SLA: {prod.sla}
+
+                    <div class="flex items-center gap-2 justify-end">
+                      <button
+                        type="button"
+                        on:click={() => openEditProductModal(prod)}
+                        class="px-4 py-2.5 {isDarkMode ? 'bg-[#27272a] hover:bg-[#3f3f46] text-[#f4f4f5]' : 'bg-white hover:bg-[#fafafa] border border-[#ececee] text-[#18181b]'} font-medium rounded-[12px] text-[12px] transition cursor-pointer shadow-xs"
+                      >
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        on:click={() => deleteProduct(prod.id)}
+                        class="px-4 py-2.5 bg-rose-500/10 hover:bg-rose-500/20 text-rose-500 font-medium rounded-[12px] text-[12px] transition cursor-pointer"
+                      >
+                        Hapus
+                      </button>
                     </div>
                   </div>
+
+                </div>
+              {/each}
+            </div>
+          {/if}
+
+          <!-- ==================== PAGINATION CONTROLS (BACK / NEXT) ==================== -->
+          {#if filteredProducts.length > 0}
+            <div class="pt-5 border-t {isDarkMode ? 'border-[#27272a]' : 'border-[#ececee]'} flex flex-col sm:flex-row items-center justify-between gap-4 text-[13px]">
+              <div class="{isDarkMode ? 'text-[#a1a1aa]' : 'text-[#71717a]'}">
+                Menampilkan <strong class="{isDarkMode ? 'text-white' : 'text-[#09090b]'}">{(productCurrentPage - 1) * productItemsPerPage + 1}</strong>
+                –
+                <strong class="{isDarkMode ? 'text-white' : 'text-[#09090b]'}">{Math.min(productCurrentPage * productItemsPerPage, filteredProducts.length)}</strong>
+                dari <strong class="{isDarkMode ? 'text-white' : 'text-[#09090b]'}">{filteredProducts.length}</strong> produk
+              </div>
+
+              <div class="flex items-center gap-2">
+                <!-- Tombol Back -->
+                <button
+                  type="button"
+                  disabled={productCurrentPage === 1}
+                  on:click={() => (productCurrentPage = Math.max(1, productCurrentPage - 1))}
+                  class="px-4 py-2.5 rounded-[14px] font-semibold flex items-center gap-1.5 border transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed {isDarkMode ? 'bg-[#27272a] border-[#3f3f46] text-white hover:bg-[#3f3f46]' : 'bg-[#fafafa] border-[#ececee] text-[#09090b] hover:bg-[#ececee]'}"
+                >
+                  <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
+                  <span>Back</span>
+                </button>
+
+                <!-- Nomor Halaman -->
+                <div class="flex items-center gap-1">
+                  {#each Array(totalProductPages) as _, idx}
+                    {@const pageNum = idx + 1}
+                    <button
+                      type="button"
+                      on:click={() => (productCurrentPage = pageNum)}
+                      class="w-9 h-9 rounded-[12px] font-semibold text-[12px] transition cursor-pointer {productCurrentPage === pageNum ? 'bg-[#ff5a00] text-white shadow-sm' : (isDarkMode ? 'text-[#a1a1aa] hover:bg-[#27272a] hover:text-white' : 'text-[#52525b] hover:bg-[#fafafa] hover:text-[#09090b]')}"
+                    >
+                      {pageNum}
+                    </button>
+                  {/each}
                 </div>
 
-                <div class="pt-4 border-t {isDarkMode ? 'border-[#3f3f46]' : 'border-[#ececee]}'} flex items-center justify-between text-[13px]">
-                  <span class="text-[#71717a]">{prod.activeSubscribers || 0} Klien berlangganan</span>
-                  <div class="flex items-center gap-2">
-                    <button
-                      type="button"
-                      on:click={() => openEditProductModal(prod)}
-                      class="px-4 py-2 {isDarkMode ? 'bg-[#27272a] hover:bg-[#3f3f46] text-[#f4f4f5]' : 'bg-white hover:bg-[#fafafa] border border-[#ececee] text-[#18181b]'} font-medium rounded-[12px] text-[12px] transition cursor-pointer shadow-xs"
-                    >
-                      Edit
-                    </button>
-                    <button
-                      type="button"
-                      on:click={() => deleteProduct(prod.id)}
-                      class="px-4 py-2 bg-rose-500/10 hover:bg-rose-500/20 text-rose-500 font-medium rounded-[12px] text-[12px] transition cursor-pointer"
-                    >
-                      Hapus
-                    </button>
-                  </div>
-                </div>
+                <!-- Tombol Next -->
+                <button
+                  type="button"
+                  disabled={productCurrentPage === totalProductPages}
+                  on:click={() => (productCurrentPage = Math.min(totalProductPages, productCurrentPage + 1))}
+                  class="px-4 py-2.5 rounded-[14px] font-semibold flex items-center gap-1.5 border transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed {isDarkMode ? 'bg-[#27272a] border-[#3f3f46] text-white hover:bg-[#3f3f46]' : 'bg-[#fafafa] border-[#ececee] text-[#09090b] hover:bg-[#ececee]'}"
+                >
+                  <span>Next</span>
+                  <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
+                </button>
               </div>
-            {/each}
-          </div>
+            </div>
+          {/if}
         </div>
       {/if}
 
@@ -856,7 +1227,7 @@
               class="px-5 py-3 bg-[#ff5a00] hover:bg-[#e05000] text-white font-semibold text-[13px] rounded-[14px] shadow-md transition cursor-pointer flex items-center gap-2 shrink-0"
             >
               <Icon name="plus" size={16} />
-              <span>+ Tambah Klien</span>
+              <span>Tambah Klien</span>
             </button>
           </div>
 
@@ -1041,9 +1412,19 @@
       <!-- TAB 5: ORDERS -->
       {#if currentAdminTab === "orders"}
         <div class="{isDarkMode ? 'bg-[#18181b] border-[#27272a]' : 'bg-white border-[#ececee]'} border p-8 rounded-[36px] shadow-xs space-y-6 transition-colors">
-          <div class="border-b {isDarkMode ? 'border-[#27272a]' : 'border-[#ececee]'} pb-5">
-            <h2 class="text-2xl font-semibold {isDarkMode ? 'text-white' : 'text-[#09090b]'}">Manajemen Pesanan Masuk</h2>
-            <p class="text-[13px] {isDarkMode ? 'text-[#a1a1aa]' : 'text-[#52525b]'} mt-1">Perbarui tahapan pengerjaan dan status pembayaran pesanan.</p>
+          <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b {isDarkMode ? 'border-[#27272a]' : 'border-[#ececee]'} pb-5">
+            <div>
+              <h2 class="text-2xl font-semibold {isDarkMode ? 'text-white' : 'text-[#09090b]'}">Manajemen Pesanan Masuk</h2>
+              <p class="text-[13px] {isDarkMode ? 'text-[#a1a1aa]' : 'text-[#52525b]'} mt-1">Perbarui tahapan pengerjaan dan status pembayaran pesanan.</p>
+            </div>
+            <button
+              type="button"
+              on:click={openNewOrderModal}
+              class="px-5 py-2.5 bg-[#ff5a00] hover:bg-[#e04f00] text-white font-semibold text-[13px] rounded-[16px] transition cursor-pointer flex items-center justify-center gap-2 shadow-md shadow-[#ff5a00]/20 shrink-0"
+            >
+              <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg>
+              <span>Tambah Pesanan Baru</span>
+            </button>
           </div>
 
           <!-- Search & Filter -->
@@ -1532,6 +1913,295 @@
           </button>
         </div>
       </div>
+    </div>
+  </div>
+{/if}
+
+<!-- ==================== MODAL: ADD NEW ORDER (ADMIN) ==================== -->
+{#if showNewOrderModal}
+  <div class="fixed inset-0 z-50 bg-[#09090b]/80 backdrop-blur-md flex items-center justify-center p-4">
+    <div class="{isDarkMode ? 'bg-[#18181b] border-[#27272a] text-[#f4f4f5]' : 'bg-white border-[#ececee] text-[#09090b]'} border shadow-2xl rounded-[36px] max-w-2xl w-full max-h-[90vh] overflow-y-auto p-6 sm:p-8 space-y-6 text-[13px] transition-colors">
+      
+      <!-- Modal Header -->
+      <div class="flex items-center justify-between border-b {isDarkMode ? 'border-[#27272a]' : 'border-[#ececee]'} pb-4">
+        <div>
+          <h3 class="text-xl font-bold {isDarkMode ? 'text-white' : 'text-[#09090b]'} flex items-center gap-2">
+            <span class="p-2 rounded-[12px] bg-[#ff5a00]/10 text-[#ff5a00]">
+              <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6"/><path d="M22 11h-6"/></svg>
+            </span>
+            <span>Tambah Pesanan Baru (Admin)</span>
+          </h3>
+          <p class="text-[12px] {isDarkMode ? 'text-[#a1a1aa]' : 'text-[#71717a]'} mt-1">
+            Pilih langsung data nama klien & produk dari database untuk membuat pesanan resmi.
+          </p>
+        </div>
+        <button
+          type="button"
+          on:click={() => (showNewOrderModal = false)}
+          class="p-2 {isDarkMode ? 'hover:bg-[#27272a]' : 'hover:bg-[#fafafa]'} rounded-full cursor-pointer transition text-[#71717a]"
+        >
+          <Icon name="x" size={20} />
+        </button>
+      </div>
+
+      <!-- Modal Body -->
+      <div class="space-y-5">
+        
+        <!-- SECTION 1: PILIH KLIEN DARI DATABASE -->
+        <div class="p-5 rounded-[24px] {isDarkMode ? 'bg-[#27272a]/40 border-[#3f3f46]' : 'bg-[#fafafa] border-[#ececee]'} border space-y-3">
+          <div class="flex items-center justify-between">
+            <label for="select_client_db" class="font-semibold text-sm {isDarkMode ? 'text-white' : 'text-[#09090b]'} flex items-center gap-2">
+              <Icon name="user" size={16} className="text-[#ff5a00]" />
+              <span>1. Data Klien (Pilih dari Database) *</span>
+            </label>
+            <span class="text-[11px] px-2.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-500 font-medium">
+              Database Terhubung ({$clients.length} Klien)
+            </span>
+          </div>
+
+          <select
+            id="select_client_db"
+            bind:value={selectedClientId}
+            on:change={(e) => handleClientSelect(e.target.value)}
+            class="w-full px-4 py-3 {isDarkMode ? 'bg-[#18181b] border-[#3f3f46] text-white' : 'bg-white border-[#ececee] text-[#09090b]'} border rounded-[16px] font-medium text-[13px] focus:outline-none focus:border-[#ff5a00] cursor-pointer shadow-xs"
+          >
+            <option value="" disabled>-- Pilih Klien Terdaftar dari Database --</option>
+            {#each $clients as c}
+              <option value={c.id || c.email}>
+                {c.name} — {c.company && c.company !== '-' ? c.company : (c.email || 'Klien')}
+              </option>
+            {/each}
+          </select>
+
+          <!-- Kartu Info Klien Terpilih -->
+          {#if newOrderForm.customerName}
+            <div class="p-4 rounded-[18px] {isDarkMode ? 'bg-[#18181b]/80 border-[#3f3f46]' : 'bg-white border-[#ececee]'} border grid grid-cols-1 sm:grid-cols-2 gap-3 text-[12px]">
+              <div>
+                <span class="text-[#71717a] block">Nama Lengkap:</span>
+                <span class="font-semibold {isDarkMode ? 'text-white' : 'text-[#09090b]'}">{newOrderForm.customerName}</span>
+              </div>
+              <div>
+                <span class="text-[#71717a] block">Email Aktif:</span>
+                <span class="font-medium {isDarkMode ? 'text-[#a1a1aa]' : 'text-[#52525b]'}">{newOrderForm.customerEmail}</span>
+              </div>
+              <div>
+                <span class="text-[#71717a] block">Perusahaan / Instansi:</span>
+                <span class="font-medium {isDarkMode ? 'text-[#a1a1aa]' : 'text-[#52525b]'}">{newOrderForm.customerCompany || '-'}</span>
+              </div>
+              <div>
+                <span class="text-[#71717a] block">No. WhatsApp / HP:</span>
+                <span class="font-medium {isDarkMode ? 'text-[#a1a1aa]' : 'text-[#52525b]'}">{newOrderForm.customerPhone || '-'}</span>
+              </div>
+            </div>
+          {/if}
+        </div>
+
+        <!-- SECTION 2: PILIH PRODUK & PAKET DARI DATABASE -->
+        <div class="p-5 rounded-[24px] {isDarkMode ? 'bg-[#27272a]/40 border-[#3f3f46]' : 'bg-[#fafafa] border-[#ececee]'} border space-y-3">
+          <div class="flex items-center justify-between">
+            <label for="select_product_db" class="font-semibold text-sm {isDarkMode ? 'text-white' : 'text-[#09090b]'} flex items-center gap-2">
+              <Icon name="briefcase" size={16} className="text-[#ff5a00]" />
+              <span>2. Produk & Paket Layanan (Pilih dari Database) *</span>
+            </label>
+            <span class="text-[11px] px-2.5 py-0.5 rounded-full bg-blue-500/10 text-blue-500 font-medium">
+              Katalog ({$products.length} Layanan)
+            </span>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div class="space-y-1">
+              <span class="text-[12px] font-medium {isDarkMode ? 'text-[#a1a1aa]' : 'text-[#71717a]'}">Pilih Produk Layanan *</span>
+              <select
+                id="select_product_db"
+                bind:value={selectedProductId}
+                on:change={(e) => handleProductSelect(e.target.value)}
+                class="w-full px-4 py-3 {isDarkMode ? 'bg-[#18181b] border-[#3f3f46] text-white' : 'bg-white border-[#ececee] text-[#09090b]'} border rounded-[16px] font-medium text-[13px] focus:outline-none focus:border-[#ff5a00] cursor-pointer shadow-xs"
+              >
+                <option value="" disabled>-- Pilih Produk Jasa --</option>
+                {#each $products as p}
+                  <option value={p.id}>
+                    {p.name} ({p.category || 'Layanan'})
+                  </option>
+                {/each}
+              </select>
+            </div>
+
+            <div class="space-y-1">
+              <span class="text-[12px] font-medium {isDarkMode ? 'text-[#a1a1aa]' : 'text-[#71717a]'}">Pilihan Paket Layanan</span>
+              <select
+                bind:value={newOrderForm.packageId}
+                on:change={(e) => handlePackageSelect(e.target.value)}
+                class="w-full px-4 py-3 {isDarkMode ? 'bg-[#18181b] border-[#3f3f46] text-white' : 'bg-white border-[#ececee] text-[#09090b]'} border rounded-[16px] font-medium text-[13px] focus:outline-none focus:border-[#ff5a00] cursor-pointer shadow-xs"
+              >
+                {#each availablePackages as pkg}
+                  <option value={pkg.id}>
+                    {pkg.name} — {formatRupiah(pkg.price)}
+                  </option>
+                {/each}
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <!-- SECTION 3: DETAIL PROJEK & ESTIMASI -->
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div class="sm:col-span-2 space-y-1.5">
+            <label for="order_project_title" class="block font-medium {isDarkMode ? 'text-[#a1a1aa]' : 'text-[#52525b]'}">
+              Judul Proyek / Deliverables
+            </label>
+            <input
+              id="order_project_title"
+              type="text"
+              bind:value={newOrderForm.projectTitle}
+              placeholder="Contoh: Redesain Mobile App & UI Kit"
+              class="w-full px-4 py-3 {isDarkMode ? 'bg-[#27272a] border-[#3f3f46] text-white placeholder-[#71717a]' : 'bg-[#fafafa] border-[#ececee] text-[#09090b]'} border rounded-[16px] focus:outline-none focus:border-[#ff5a00] font-medium"
+            />
+          </div>
+
+          <div class="space-y-1.5">
+            <label for="order_delivery_days" class="block font-medium {isDarkMode ? 'text-[#a1a1aa]' : 'text-[#52525b]'}">
+              Estimasi Pengerjaan
+            </label>
+            <div class="relative">
+              <input
+                id="order_delivery_days"
+                type="number"
+                min="1"
+                bind:value={newOrderForm.deliveryDays}
+                class="w-full px-4 py-3 pr-16 {isDarkMode ? 'bg-[#27272a] border-[#3f3f46] text-white' : 'bg-[#fafafa] border-[#ececee] text-[#09090b]'} border rounded-[16px] focus:outline-none focus:border-[#ff5a00] font-mono font-semibold"
+              />
+              <span class="absolute right-4 top-3 text-[12px] text-[#71717a]">Hari</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- SECTION 4: PEMBAYARAN, STATUS & FINANSIAL -->
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div class="space-y-1.5">
+            <label for="order_payment_method" class="block font-medium {isDarkMode ? 'text-[#a1a1aa]' : 'text-[#52525b]'}">
+              Metode Pembayaran
+            </label>
+            <select
+              id="order_payment_method"
+              bind:value={newOrderForm.paymentMethod}
+              class="w-full px-4 py-3 {isDarkMode ? 'bg-[#27272a] border-[#3f3f46] text-white' : 'bg-[#fafafa] border-[#ececee] text-[#09090b]'} border rounded-[16px] font-medium focus:outline-none focus:border-[#ff5a00] cursor-pointer"
+            >
+              <option value="Bank Transfer BCA">Bank Transfer BCA (VA)</option>
+              <option value="Bank Transfer Mandiri">Bank Mandiri</option>
+              <option value="Bank BNI">Bank BNI</option>
+              <option value="QRIS / Instant Payment">QRIS Instant</option>
+              <option value="Auto-Billing Invoice">Auto-Billing e-Faktur</option>
+            </select>
+          </div>
+
+          <div class="space-y-1.5">
+            <label for="order_payment_status" class="block font-medium {isDarkMode ? 'text-[#a1a1aa]' : 'text-[#52525b]'}">
+              Status Bayar
+            </label>
+            <select
+              id="order_payment_status"
+              bind:value={newOrderForm.paymentStatus}
+              class="w-full px-4 py-3 {isDarkMode ? 'bg-[#27272a] border-[#3f3f46] text-white' : 'bg-[#fafafa] border-[#ececee] text-[#09090b]'} border rounded-[16px] font-semibold focus:outline-none focus:border-[#ff5a00] cursor-pointer"
+            >
+              <option value="PAID">PAID (Lunas Terverifikasi)</option>
+              <option value="PENDING">PENDING (Menunggu Pembayaran)</option>
+              <option value="DP">DP (Uang Muka 50%)</option>
+            </select>
+          </div>
+
+          <div class="space-y-1.5">
+            <label for="order_project_status" class="block font-medium {isDarkMode ? 'text-[#a1a1aa]' : 'text-[#52525b]'}">
+              Status Pengerjaan
+            </label>
+            <select
+              id="order_project_status"
+              bind:value={newOrderForm.projectStatus}
+              class="w-full px-4 py-3 {isDarkMode ? 'bg-[#27272a] border-[#3f3f46] text-white' : 'bg-[#fafafa] border-[#ececee] text-[#09090b]'} border rounded-[16px] font-semibold focus:outline-none focus:border-[#ff5a00] cursor-pointer"
+            >
+              <option value="Sedang Dikerjakan">Sedang Dikerjakan</option>
+              <option value="Menunggu Kebutuhan">Menunggu Kebutuhan</option>
+              <option value="Tahap Revisi">Tahap Revisi</option>
+              <option value="Selesai">Selesai</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Ringkasan Biaya & Pajak PPN 11% -->
+        <div class="p-5 rounded-[24px] {isDarkMode ? 'bg-[#27272a]/50 border-[#3f3f46]' : 'bg-[#fafafa] border-[#ececee]'} border space-y-3">
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-4 text-[12px]">
+            <div>
+              <span class="text-[#71717a] block">Harga Layanan:</span>
+              <span class="font-mono font-bold {isDarkMode ? 'text-white' : 'text-[#09090b]'} text-[13px]">
+                {formatRupiah(newOrderForm.price)}
+              </span>
+            </div>
+            <div>
+              <label for="order_discount" class="text-[#71717a] block">Diskon (Rp):</label>
+              <input
+                id="order_discount"
+                type="number"
+                min="0"
+                bind:value={newOrderForm.discount}
+                class="w-full px-2.5 py-1 mt-0.5 {isDarkMode ? 'bg-[#18181b] border-[#3f3f46] text-white' : 'bg-white border-[#ececee] text-[#09090b]'} border rounded-[10px] font-mono text-[12px] focus:outline-none focus:border-[#ff5a00]"
+              />
+            </div>
+            <div>
+              <span class="text-[#71717a] block">PPN 11%:</span>
+              <span class="font-mono font-bold {isDarkMode ? 'text-white' : 'text-[#09090b]'} text-[13px]">
+                {formatRupiah(calculatedTax)}
+              </span>
+            </div>
+            <div>
+              <span class="text-[#ff5a00] font-semibold block">Total Tagihan:</span>
+              <span class="font-mono font-extrabold text-[#ff5a00] text-base">
+                {formatRupiah(calculatedTotal)}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Catatan Tambahan (Opsional) -->
+        <div class="space-y-1.5">
+          <label for="order_notes" class="block font-medium {isDarkMode ? 'text-[#a1a1aa]' : 'text-[#52525b]'}">
+            Catatan Tambahan untuk Tim (Opsional)
+          </label>
+          <input
+            id="order_notes"
+            type="text"
+            bind:value={newOrderForm.notes}
+            placeholder="Contoh: Klien meminta penyerahan source code via GitHub Repo privat."
+            class="w-full px-4 py-3 {isDarkMode ? 'bg-[#27272a] border-[#3f3f46] text-white placeholder-[#71717a]' : 'bg-[#fafafa] border-[#ececee] text-[#09090b]'} border rounded-[16px] focus:outline-none focus:border-[#ff5a00] font-medium"
+          />
+        </div>
+
+      </div>
+
+      <!-- Modal Footer -->
+      <div class="pt-4 border-t {isDarkMode ? 'border-[#27272a]' : 'border-[#ececee]'} flex items-center justify-end gap-3">
+        <button
+          type="button"
+          on:click={() => (showNewOrderModal = false)}
+          disabled={isSubmittingOrder}
+          class="px-5 py-3 {isDarkMode ? 'bg-[#27272a] text-[#a1a1aa] hover:bg-[#3f3f46]' : 'bg-[#fafafa] text-[#52525b] hover:bg-[#ececee] border border-[#ececee]'} font-medium rounded-[14px] transition cursor-pointer"
+        >
+          Batal
+        </button>
+        <button
+          type="button"
+          on:click={handleCreateOrderSubmit}
+          disabled={isSubmittingOrder}
+          class="px-6 py-3 bg-[#ff5a00] hover:bg-[#e05000] disabled:opacity-50 text-white font-semibold rounded-[14px] transition cursor-pointer shadow-md shadow-[#ff5a00]/30 flex items-center gap-2"
+        >
+          {#if isSubmittingOrder}
+            <span class="inline-block animate-spin w-4 h-4 border-2 border-white border-t-transparent rounded-full"></span>
+            <span>Menyimpan ke Database...</span>
+          {:else}
+            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
+            <span>Simpan & Buat Pesanan</span>
+          {/if}
+        </button>
+      </div>
+
     </div>
   </div>
 {/if}
