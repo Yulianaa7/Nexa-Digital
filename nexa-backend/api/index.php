@@ -1,5 +1,16 @@
 <?php
 
+// Pass the public URL to Laravel when Vercel rewrites it to this function.
+if (isset($_GET['__nexa_route']) && is_string($_GET['__nexa_route'])) {
+    $route = $_GET['__nexa_route'];
+    unset($_GET['__nexa_route']);
+    $query = http_build_query($_GET);
+    $_SERVER['QUERY_STRING'] = $query;
+    $_SERVER['REQUEST_URI'] = '/api/'.implode('/', array_map('rawurlencode', explode('/', $route)))
+        .($query === '' ? '' : '?'.$query);
+}
+$_SERVER['SCRIPT_NAME'] = $_SERVER['PHP_SELF'] = '/index.php';
+
 // Laravel needs writable paths for package discovery and compiled email views.
 $runtime = sys_get_temp_dir().'/nexa';
 foreach (['cache', 'storage/framework/views', 'storage/framework/sessions', 'storage/framework/cache/data', 'storage/logs'] as $dir) {
