@@ -49,12 +49,12 @@ function loadSavedInvoices() {
 }
 
 // Global Writable Stores
-export const orders = writable(loadSavedOrders());
-export const invoices = writable(loadSavedInvoices());
+export const orders = writable(import.meta.env.PROD ? [] : loadSavedOrders());
+export const invoices = writable(import.meta.env.PROD ? [] : loadSavedInvoices());
 export const isApiConnected = writable(false);
 
 // Auto-sync ke LocalStorage sebagai offline cache
-if (typeof window !== 'undefined') {
+if (typeof window !== 'undefined' && import.meta.env.DEV) {
   orders.subscribe((val) => {
     try {
       localStorage.setItem(STORAGE_ORDERS_KEY, JSON.stringify(val));
@@ -77,27 +77,17 @@ if (typeof window !== 'undefined') {
  */
 export async function syncWithBackend() {
   if (typeof window === 'undefined') return;
+  const session = localStorage.getItem('nexa_auth_session_v2');
+  if (!session) return;
   try {
-    const apiOrders = await fetchOrdersFromApi();
-    if (Array.isArray(apiOrders) && apiOrders.length > 0) {
-      orders.set(apiOrders);
-      isApiConnected.set(true);
-      console.log(`[Nexa Digital] Berhasil tersambung ke Laravel MySQL API! Dimuat ${apiOrders.length} pesanan.`);
-    }
-
-    const apiInvoices = await fetchInvoicesFromApi();
-    if (Array.isArray(apiInvoices) && apiInvoices.length > 0) {
-      invoices.set(apiInvoices);
-    }
-  } catch (e) {
-    console.log('[Nexa Digital] Mode Offline / Fallback LocalStorage aktif:', e.message);
+    const [apiOrders, apiInvoices] = await Promise.all([fetchOrdersFromApi(), fetchInvoicesFromApi()]);
+    if (session !== localStorage.getItem('nexa_auth_session_v2')) return;
+    orders.set(apiOrders);
+    invoices.set(apiInvoices);
+    isApiConnected.set(true);
+  } catch {
     isApiConnected.set(false);
   }
-}
-
-// Inisialisasi sinkronisasi saat aplikasi dibuka
-if (typeof window !== 'undefined') {
-  syncWithBackend();
 }
 
 // Router & App State Stores
@@ -222,6 +212,7 @@ export async function createNewOrder(formInput) {
       return savedOrder;
     }
   } catch (err) {
+    if (formInput.paymentMethod === 'Midtrans' || import.meta.env.PROD) throw err;
     console.warn('[Nexa Digital] Gagal terhubung ke backend Laravel, menggunakan penyimpanan lokal:', err.message);
   }
 
@@ -338,6 +329,9 @@ export function submitRevisionRequest(orderId, revisionNotes) {
 }
 
 export function updateOrderStatusByAdmin(orderId, newProjectStatus, newPaymentStatus) {
+  if (!['PAID', 'PENDING'].includes(newPaymentStatus) || get(orders).find(o => o.id === orderId)?.paymentMethod === 'Midtrans') {
+    newPaymentStatus = null;
+  }
   let calcProgress = 10;
   if (newProjectStatus === ORDER_STATUSES.COMPLETED || newProjectStatus === 'Selesai') calcProgress = 100;
   else if (newProjectStatus === ORDER_STATUSES.REVISION || newProjectStatus === 'Tahap Revisi') calcProgress = 85;
@@ -372,6 +366,10 @@ export function updateOrderStatusByAdmin(orderId, newProjectStatus, newPaymentSt
 }
 
 export function updatePaymentStatusByAdmin(orderId, newPaymentStatus) {
+  if (get(orders).find(o => o.id === orderId)?.paymentMethod === 'Midtrans') {
+    showToast('Status pembayaran diperbarui oleh Midtrans.', 'info');
+    return;
+  }
   orders.update((list) => {
     return list.map((order) => {
       if (order.id === orderId) {
@@ -501,6 +499,7 @@ export async function createPegawaiDealOrder(formInput, employeeName = 'Bagas Pr
       return savedOrder;
     }
   } catch (err) {
+    if (import.meta.env.PROD) throw err;
     console.warn('[Nexa Pegawai] Offline mode save:', err.message);
   }
 

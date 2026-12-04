@@ -1,6 +1,6 @@
-# Svelte + Vite
+# Nexa Digital
 
-This template should help get you started developing with Svelte in Vite.
+Checkout menggunakan Midtrans Snap. Laravel mengirim invoice melalui SMTP dan memeriksa reminder setiap lima menit. [Panduan deploy gratis di Vercel](deploy/VERCEL.md)
 
 ## Recommended IDE Setup
 

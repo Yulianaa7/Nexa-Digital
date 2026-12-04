@@ -1,6 +1,12 @@
 <?php
 
 return [
+    'invoice_cron_secret' => env('INVOICE_CRON_SECRET'),
+    'midtrans' => [
+        'key' => env('MIDTRANS_SERVER_KEY'),
+        'production' => env('MIDTRANS_PRODUCTION', false),
+    ],
+
 
     /*
     |--------------------------------------------------------------------------

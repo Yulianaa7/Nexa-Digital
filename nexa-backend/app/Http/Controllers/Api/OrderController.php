@@ -19,6 +19,10 @@ class OrderController extends Controller
     {
         $query = Order::with('invoice')->orderBy('created_at', 'desc');
 
+        if ($request->user()->role === 'client') {
+            $query->where('client_id', $request->user()->id);
+        }
+
         if ($request->has('search') && !empty($request->search)) {
             $s = $request->search;
             $query->where(function ($q) use ($s) {
@@ -115,14 +119,25 @@ class OrderController extends Controller
         $progress = $paymentStatus === 'PAID' ? 20 : 0;
 
         $deliveryDays = (int) $request->input('deliveryDays', $request->input('delivery_days', 5));
-        $orderDate = now()->format('Y-m-d');
-        $deadline = now()->addDays($deliveryDays)->format('Y-m-d');
+        $user = $request->user();
+        $clientCheckout = $user->role === 'client';
+        abort_unless($request->filled('customerEmail') || $request->filled('customer_email'), 422, 'Email klien wajib diisi.');
+        if ($clientCheckout) {
+            [$price, $discount, $tax, $total, $deliveryDays, $serviceName, $packageName] =
+                \App\Services\CheckoutPrice::calculate($request, $serviceId, $packageId);
+            $paymentMethod = 'Midtrans';
+            $paymentStatus = 'PENDING';
+            $progress = 0;
+            $projectStatus = 'Menunggu Pembayaran';
+        }
+        $orderDate = now('Asia/Jakarta')->toDateString();
+        $deadline = now('Asia/Jakarta')->addDays($deliveryDays)->toDateString();
 
         // Generate unique Order ID & Invoice Number
         $year = now()->format('Y');
-        $orderCount = Order::whereYear('created_at', $year)->count() + 1;
-        $orderId = 'NXD-' . $year . '-' . str_pad($orderCount, 3, '0', STR_PAD_LEFT);
-        $invoiceNumber = 'INV-' . $year . '-' . str_pad($orderCount, 5, '0', STR_PAD_LEFT);
+        $suffix = \Illuminate\Support\Str::ulid();
+        $orderId = "NXD-{$year}-{$suffix}";
+        $invoiceNumber = "INV-{$year}-{$suffix}";
 
         $requirements = $request->input('requirements', [
             'title' => $request->input('projectTitle', "Proyek {$serviceName}"),
@@ -178,6 +193,7 @@ class OrderController extends Controller
         try {
             $order = Order::create([
                 'id' => $orderId,
+                'client_id' => $clientCheckout ? $user->id : \App\Models\User::where('email', $customerEmail)->where('role', 'client')->value('id'),
                 'invoice_number' => $invoiceNumber,
                 'service_id' => $serviceId,
                 'service_name' => $serviceName,
@@ -208,6 +224,7 @@ class OrderController extends Controller
                 'invoice_number' => $invoiceNumber,
                 'order_id' => $orderId,
                 'issue_date' => $orderDate,
+                'email_pending_at' => now(),
                 'due_date' => $deadline,
                 'customer_name' => $customerName,
                 'customer_email' => $customerEmail,
@@ -236,9 +253,10 @@ class OrderController extends Controller
             ], 201);
         } catch (\Exception $e) {
             DB::rollBack();
+            report($e);
             return response()->json([
                 'success' => false,
-                'message' => 'Gagal membuat pesanan: ' . $e->getMessage(),
+                'message' => 'Gagal menyimpan pesanan.',
             ], 500);
         }
     }
@@ -305,6 +323,7 @@ class OrderController extends Controller
             'payment_status' => 'required|string|in:PAID,PENDING',
         ]);
 
+        abort_if($order->payment_method === 'Midtrans', 409, 'Status dikelola Midtrans.');
         $newPaymentStatus = $request->payment_status;
         $order->payment_status = $newPaymentStatus;
 

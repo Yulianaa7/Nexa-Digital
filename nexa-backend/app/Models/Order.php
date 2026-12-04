@@ -13,7 +13,10 @@ class Order extends Model
     public $incrementing = false;
     protected $keyType = 'string';
 
+    protected $hidden = ['gateway_reference', 'checkout_url', 'checkout_expires_at'];
+
     protected $fillable = [
+        'client_id',
         'id',
         'invoice_number',
         'service_id',

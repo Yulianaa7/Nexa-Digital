@@ -1,0 +1,14 @@
+{$NEXA_HOST} {
+    encode zstd gzip
+
+    handle /api/* {
+        root * /srv/nexa/nexa-backend/public
+        php_fastcgi unix//run/php/php8.3-fpm.sock
+    }
+
+    handle {
+        root * /srv/nexa/dist
+        try_files {path} /index.html
+        file_server
+    }
+}

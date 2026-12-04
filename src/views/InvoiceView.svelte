@@ -1,4 +1,18 @@
 <script>
+  import { openMidtrans, sendInvoiceEmail } from '../lib/services/apiService';
+  let busy = false;
+  async function runAction(action) {
+    if (busy || !currentOrder) return;
+    busy = true;
+    try {
+      await action(currentOrder.id);
+      if (action === sendInvoiceEmail) showToast('Invoice dikirim ke ' + currentOrder.customer.email, 'success');
+    } catch (error) {
+      showToast(error.message, 'error');
+    } finally {
+      busy = false;
+    }
+  }
   import {
     orders,
     selectedOrderId,
@@ -49,12 +63,6 @@
     showToast("Tautan invoice berhasil disalin ke clipboard.", "success");
   }
 
-  function sendViaEmail() {
-    showToast(
-      `Invoice ${currentOrder.invoiceNumber} berhasil dikirim ulang ke ${currentOrder.customer.email}!`,
-      "success",
-    );
-  }
 </script>
 
 <svelte:head>
@@ -84,6 +92,7 @@
   }
 </style>
 
+{#if currentOrder}
 <div
   class="min-h-screen bg-[#f8fafc] text-slate-800 selection:bg-slate-900 selection:text-orange-400 font-['Poppins'] py-10 px-4 sm:px-6 lg:px-8 pb-24 antialiased"
 >
@@ -144,8 +153,11 @@
           <span>Bagikan</span>
         </button>
 
+        {#if currentOrder?.paymentMethod === 'Midtrans' && currentOrder.paymentStatus === 'PENDING' && !$isAdminLoggedIn && !$isPegawaiLoggedIn}
+          <button disabled={busy} on:click={() => runAction(openMidtrans)} class="px-4 py-2 rounded-xl bg-orange-600 text-white">Bayar via Midtrans</button>
+        {/if}
         <button
-          on:click={sendViaEmail}
+          disabled={busy || !currentOrder} on:click={() => runAction(sendInvoiceEmail)}
           class="px-3.5 py-2 bg-slate-50 hover:bg-slate-100 text-slate-700 uppercase transition flex items-center gap-1.5 cursor-pointer rounded-xl border border-slate-200 shadow-2xs"
           title="Kirim via Email"
         >
@@ -395,8 +407,7 @@
           </div>
 
           <div class="text-[11px] text-slate-500 leading-relaxed">
-            <strong class="text-slate-700">Syarat Pembayaran:</strong> Pembayaran telah dilunasi penuh pada
-            saat pesanan dibuat. Hak kekayaan intelektual (IPR) dialihkan sepenuhnya
+            <strong class="text-slate-700">Syarat Pembayaran:</strong> {currentOrder.paymentStatus === 'PAID' ? 'Pembayaran sudah diterima.' : 'Mohon lakukan pembayaran sebelum jatuh tempo.'} Hak kekayaan intelektual (IPR) dialihkan sepenuhnya
             setelah serah terima selesai.
           </div>
         </div>
@@ -472,7 +483,7 @@
                 >PT NEXA DIGITAL SOLUSINDO</span
               >
               <span class="text-[10px] text-emerald-600 font-semibold block"
-                >LUNAS / TERVERIFIKASI</span
+                >{currentOrder.paymentStatus === 'PAID' ? 'LUNAS' : currentOrder.paymentStatus}</span
               >
             </div>
           </div>
@@ -502,3 +513,6 @@
     </div>
   </div>
 </div>
+{:else}
+  <p class="p-8 text-center">Belum ada pesanan yang bisa ditampilkan.</p>
+{/if}

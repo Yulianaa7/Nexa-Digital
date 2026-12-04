@@ -14,7 +14,8 @@ class InvoiceController extends Controller
      */
     public function index(): JsonResponse
     {
-        $invoices = Invoice::with('order')->orderBy('created_at', 'desc')->get();
+        $invoices = Invoice::with('order')->when(request()->user()->role === 'client',
+            fn ($query) => $query->whereHas('order', fn ($orders) => $orders->where('client_id', request()->user()->id)))->orderBy('created_at', 'desc')->get();
 
         return response()->json([
             'success' => true,
@@ -34,7 +35,7 @@ class InvoiceController extends Controller
             ->orWhere('id', $id)
             ->first();
 
-        if (!$invoice) {
+        if (!$invoice || (request()->user()->role === 'client' && $invoice->order->client_id != request()->user()->id)) {
             return response()->json([
                 'success' => false,
                 'message' => "Faktur {$id} tidak ditemukan",
@@ -46,5 +47,12 @@ class InvoiceController extends Controller
             'message' => 'Detail faktur berhasil diambil',
             'data' => $invoice,
         ]);
+    }
+
+    public function email(string $id, \App\Services\InvoiceDelivery $delivery)
+    {
+        $invoice = Invoice::where('order_id', $id)->firstOrFail();
+        $delivery->send($invoice->id, true);
+        return ['success' => true];
     }
 }

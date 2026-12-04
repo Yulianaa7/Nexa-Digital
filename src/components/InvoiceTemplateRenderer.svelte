@@ -563,7 +563,7 @@
           <div class="flex justify-between text-slate-500"><span>PPN 11%</span><span>{formatRupiah(inv.financial.tax)}</span></div>
         {/if}
         <div class="flex justify-between text-sm font-bold font-sans text-slate-900 pt-2 border-t border-slate-200">
-          <span>TOTAL DIBAYAR</span>
+          <span>TOTAL TAGIHAN</span>
           <span class="text-blue-600 font-mono">{formatRupiah(inv.financial.total)}</span>
         </div>
       </div>
@@ -648,7 +648,7 @@
           <p class="text-xs text-slate-500">{inv.company.legalName}</p>
         </div>
         <div class="text-left sm:text-right space-y-1">
-          <span class="px-3 py-1 bg-emerald-100 text-emerald-800 font-bold text-xs rounded-full">LUNAS / VERIFIED</span>
+          <span class="px-3 py-1 bg-emerald-100 text-emerald-800 font-bold text-xs rounded-full">{inv.paymentStatus === 'PAID' ? 'LUNAS' : inv.paymentStatus}</span>
           <div class="text-2xl font-bold text-emerald-900 font-mono mt-1">{inv.invoiceNumber}</div>
         </div>
       </div>
@@ -944,7 +944,7 @@
       <div class="flex justify-between items-center pt-4 border-t border-teal-100 text-xs">
         <div class="text-slate-500">PIC Pegawai: <strong class="text-slate-900">{inv.signatory.employeeName}</strong></div>
         <div class="text-right">
-          <span class="text-[10px] uppercase text-slate-400 font-bold block">TOTAL DIBAYARKAN:</span>
+          <span class="text-[10px] uppercase text-slate-400 font-bold block">TOTAL TAGIHAN:</span>
           <span class="text-2xl font-bold text-teal-700 font-mono">{formatRupiah(inv.financial.total)}</span>
         </div>
       </div>

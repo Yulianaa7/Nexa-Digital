@@ -36,48 +36,7 @@
   let addonMaintenance = true;
   let addonFastTrack = false;
 
-  const basePriceMatrix = {
-    "ui-ux-design": {
-      mvp: 750000,
-      standard: 1500000,
-      enterprise: 2500000,
-      daysMvp: 3,
-      daysStd: 5,
-      daysEnt: 7,
-    },
-    "front-end-development": {
-      mvp: 1500000,
-      standard: 2750000,
-      enterprise: 4500000,
-      daysMvp: 5,
-      daysStd: 8,
-      daysEnt: 12,
-    },
-    "backend-development": {
-      mvp: 2000000,
-      standard: 3500000,
-      enterprise: 6000000,
-      daysMvp: 6,
-      daysStd: 10,
-      daysEnt: 15,
-    },
-    "mobile-app-development": {
-      mvp: 3000000,
-      standard: 5500000,
-      enterprise: 9000000,
-      daysMvp: 8,
-      daysStd: 14,
-      daysEnt: 21,
-    },
-    "digital-marketing": {
-      mvp: 1200000,
-      standard: 2200000,
-      enterprise: 3800000,
-      daysMvp: 4,
-      daysStd: 7,
-      daysEnt: 10,
-    },
-  };
+  import basePriceMatrix from "../../nexa-backend/resources/estimator.json";
 
   $: currentCalcService =
     $allServices.find((s) => s.id === calcServiceId) || $allServices[0];

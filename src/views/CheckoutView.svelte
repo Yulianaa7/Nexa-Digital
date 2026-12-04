@@ -1,4 +1,11 @@
 <script>
+  import { onMount } from 'svelte';
+  import { fetchServicesFromApi, openMidtrans } from '../lib/services/apiService';
+  let catalog = [];
+  onMount(async () => {
+    try { catalog = await fetchServicesFromApi(); }
+    catch (error) { showToast(error.message, 'error'); }
+  });
   import { services } from "../data/services";
   import {
     selectedServiceId,
@@ -70,7 +77,8 @@
   }
 
   // Payment method & promo
-  let paymentMethod = "Bank Transfer BCA (VA)";
+  const paymentMethod = "Midtrans";
+  let appliedPromo = "";
   let promoCode = "";
   let discountAmount = 0;
   let promoApplied = false;
@@ -83,11 +91,11 @@
 
   function applyPromo() {
     if (promoCode.trim().toUpperCase() === "NEXA10") {
-      discountAmount = Math.round(subtotal * 0.1);
+      appliedPromo = promoCode.trim().toUpperCase();
       promoApplied = true;
       showToast("Kupon diskon 10% berhasil digunakan!", "success");
     } else if (promoCode.trim().toUpperCase() === "STARTUP") {
-      discountAmount = 150000;
+      appliedPromo = promoCode.trim().toUpperCase();
       promoApplied = true;
       showToast("Kupon diskon Rp150.000 berhasil digunakan!", "success");
     } else {
@@ -98,9 +106,12 @@
     }
   }
 
+  $: catalogPackage = catalog.find(s => s.id === serviceId)?.packages?.find(p => p.package_code === (currentPackage.id === 'premium' ? 'enterprise' : currentPackage.id));
   $: subtotal = hasCustomQuote
     ? $customProjectQuote.price
-    : currentPackage.price;
+    : Number(catalogPackage?.price ?? currentPackage.price);
+  $: discountAmount = appliedPromo === 'NEXA10' ? Math.round(subtotal * 0.1)
+    : appliedPromo === 'STARTUP' ? Math.min(subtotal, 150000) : 0;
   $: taxableAmount = Math.max(0, subtotal - discountAmount);
   $: tax = Math.round(taxableAmount * 0.11); // PPN 11%
   $: finalTotal = taxableAmount + tax;
@@ -112,7 +123,8 @@
     }
   }
 
-  function handleProcessPayment() {
+  async function handleProcessPayment() {
+    if (isProcessing) return;
     if (!$isClientLoggedIn) {
       postLoginRedirect.set('checkout');
       showToast('Wajib login ke akun Klien terlebih dahulu sebelum memulai pemesanan proyek.', 'warning');
@@ -138,49 +150,41 @@
     }
 
     isProcessing = true;
-    processingStep = "Menghubungkan ke gateway pembayaran & memverifikasi transaksi...";
+    processingStep = "Membuat invoice dan membuka Midtrans...";
+    try {
+      const newOrder = await createNewOrder({
+        serviceId: currentService.id,
+        serviceName: currentService.name,
+        packageId: currentPackage.id,
+        packageName: hasCustomQuote
+          ? $customProjectQuote.scaleName
+          : `${currentPackage.name} (${currentPackage.screens})`,
+        customerName,
+        customerEmail,
+        customerPhone,
+        customerCompany,
+        price: subtotal,
+        promo: appliedPromo,
+        scale: hasCustomQuote ? $customProjectQuote.scale : null,
+        addons: hasCustomQuote ? $customProjectQuote.addons : [],
+        paymentMethod,
+        projectTitle,
+        projectDescription,
+        referenceUrl,
+        notes: additionalNotes,
+        deliveryDays: hasCustomQuote
+          ? $customProjectQuote.deliveryDays
+          : parseInt(currentPackage.deliveryTime) || 5,
+      });
 
-    setTimeout(async () => {
-      processingStep = "Menyimpan pesanan ke database & menerbitkan faktur resmi...";
-
-      try {
-        const newOrder = await createNewOrder({
-          serviceId: currentService.id,
-          serviceName: currentService.name,
-          packageId: currentPackage.id,
-          packageName: hasCustomQuote
-            ? $customProjectQuote.scaleName
-            : `${currentPackage.name} (${currentPackage.screens})`,
-          customerName,
-          customerEmail,
-          customerPhone,
-          customerCompany,
-          price: subtotal,
-          discount: discountAmount,
-          paymentMethod,
-          projectTitle,
-          projectDescription,
-          referenceUrl,
-          notes: additionalNotes,
-          deliveryDays: hasCustomQuote
-            ? $customProjectQuote.deliveryDays
-            : parseInt(currentPackage.deliveryTime) || 5,
-        });
-
-        isProcessing = false;
-        paymentSuccessOrder = newOrder;
-        if (hasCustomQuote) {
-          customProjectQuote.set(null);
-        }
-        showToast(
-          "Pesanan berhasil tersimpan di Database & Faktur telah diterbitkan!",
-          "success",
-        );
-      } catch (err) {
-        isProcessing = false;
-        showToast("Terjadi kendala saat memproses pesanan.", "error");
-      }
-    }, 1200);
+      paymentSuccessOrder = newOrder;
+      if (hasCustomQuote) customProjectQuote.set(null);
+      await openMidtrans(newOrder.id);
+    } catch (error) {
+      showToast(error.message || "Pembayaran belum dapat dibuka.", "error");
+    } finally {
+      isProcessing = false;
+    }
   }
 </script>
 
@@ -210,17 +214,17 @@
           <span
             class="inline-block text-[11px] uppercase font-semibold tracking-wider text-[#ff5a00] bg-[#ff5a00]/10 border border-[#ff5a00]/20 px-3 py-1 rounded-[12px]"
           >
-            PEMBAYARAN DIVERIFIKASI RESMI
+            MENUNGGU PEMBAYARAN
           </span>
           <h1
             class="text-2xl sm:text-4xl font-semibold text-[#09090b] tracking-tight"
           >
-            Transaksi Selesai & Tervalidasi
+            Invoice siap dibayar
           </h1>
           <p
             class="text-[13px] sm:text-[14px] text-[#52525b] max-w-md mx-auto leading-relaxed font-normal"
           >
-            Pesanan Anda telah dialokasikan ke antrean pengerjaan. Salinan faktur pajak e-Faktur dan invoice PDF telah dibuat otomatis.
+            Lanjutkan pembayaran melalui halaman Midtrans dari invoice Anda.
           </p>
         </div>
 
@@ -255,7 +259,7 @@
           <div
             class="flex justify-between pt-1 font-semibold text-[15px] text-[#09090b]"
           >
-            <span>TOTAL DIBAYARKAN:</span>
+            <span>TOTAL TAGIHAN:</span>
             <span class="text-[#ff5a00]"
               >{formatRupiah(paymentSuccessOrder.total)}</span
             >
@@ -289,7 +293,7 @@
         </div>
 
         <div class="text-[12px] text-[#71717a] font-normal">
-          Bukti pembayaran telah dikirimkan ke <strong class="text-[#09090b] font-semibold"
+          Invoice dijadwalkan untuk dikirim ke <strong class="text-[#09090b] font-semibold"
             >{paymentSuccessOrder.customer?.email || paymentSuccessOrder.customer_email || customerEmail}</strong
           >
         </div>
@@ -667,125 +671,8 @@
               </div>
 
               <div class="space-y-3 text-[13px]">
-                <!-- Method 1: BCA VA -->
-                <label
-                  class="flex items-center justify-between p-4 border transition cursor-pointer rounded-[20px] {paymentMethod ===
-                  'Bank Transfer BCA (VA)'
-                    ? 'border-[#ff5a00] bg-[#ff5a00]/5 shadow-xs'
-                    : 'border-[#ececee] bg-[#fafafa] hover:bg-[#ececee]/50'}"
-                >
-                  <div class="flex items-center gap-3.5">
-                    <input
-                      type="radio"
-                      name="paymethod"
-                      value="Bank Transfer BCA (VA)"
-                      bind:group={paymentMethod}
-                      class="text-[#ff5a00] focus:ring-[#ff5a00] accent-[#ff5a00] cursor-pointer"
-                    />
-                    <div>
-                      <div class="font-semibold text-[#09090b]">
-                        BCA Virtual Account
-                      </div>
-                      <div class="text-[12px] text-[#52525b] font-normal">
-                        Verifikasi instan otomatis 24 jam
-                      </div>
-                    </div>
-                  </div>
-                  <span
-                    class="text-[11px] font-semibold px-2.5 py-1 bg-white border border-[#ececee] text-[#09090b] rounded-[10px]"
-                    >BCA</span
-                  >
-                </label>
+                Pilih virtual account, QRIS, atau metode lain yang tersedia di halaman Midtrans.
 
-                <!-- Method 2: Mandiri VA -->
-                <label
-                  class="flex items-center justify-between p-4 border transition cursor-pointer rounded-[20px] {paymentMethod ===
-                  'Bank Mandiri Virtual Account'
-                    ? 'border-[#ff5a00] bg-[#ff5a00]/5 shadow-xs'
-                    : 'border-[#ececee] bg-[#fafafa] hover:bg-[#ececee]/50'}"
-                >
-                  <div class="flex items-center gap-3.5">
-                    <input
-                      type="radio"
-                      name="paymethod"
-                      value="Bank Mandiri Virtual Account"
-                      bind:group={paymentMethod}
-                      class="text-[#ff5a00] focus:ring-[#ff5a00] accent-[#ff5a00] cursor-pointer"
-                    />
-                    <div>
-                      <div class="font-semibold text-[#09090b]">
-                        Mandiri Virtual Account
-                      </div>
-                      <div class="text-[12px] text-[#52525b] font-normal">
-                        Transfer dari Livin' by Mandiri atau ATM
-                      </div>
-                    </div>
-                  </div>
-                  <span
-                    class="text-[11px] font-semibold px-2.5 py-1 bg-white border border-[#ececee] text-[#09090b] rounded-[10px]"
-                    >MANDIRI</span
-                  >
-                </label>
-
-                <!-- Method 3: QRIS -->
-                <label
-                  class="flex items-center justify-between p-4 border transition cursor-pointer rounded-[20px] {paymentMethod ===
-                  'QRIS / E-Wallet'
-                    ? 'border-[#ff5a00] bg-[#ff5a00]/5 shadow-xs'
-                    : 'border-[#ececee] bg-[#fafafa] hover:bg-[#ececee]/50'}"
-                >
-                  <div class="flex items-center gap-3.5">
-                    <input
-                      type="radio"
-                      name="paymethod"
-                      value="QRIS / E-Wallet"
-                      bind:group={paymentMethod}
-                      class="text-[#ff5a00] focus:ring-[#ff5a00] accent-[#ff5a00] cursor-pointer"
-                    />
-                    <div>
-                      <div class="font-semibold text-[#09090b]">
-                        QRIS Instan Nasional (GoPay / OVO / Dana / BCA QR)
-                      </div>
-                      <div class="text-[12px] text-[#52525b] font-normal">
-                        Pindai kode QR dari aplikasi m-banking apa pun
-                      </div>
-                    </div>
-                  </div>
-                  <span
-                    class="text-[11px] font-semibold px-2.5 py-1 bg-white border border-[#ececee] text-[#09090b] rounded-[10px]"
-                    >QRIS</span
-                  >
-                </label>
-
-                <!-- Method 4: Kartu Kredit -->
-                <label
-                  class="flex items-center justify-between p-4 border transition cursor-pointer rounded-[20px] {paymentMethod ===
-                  'Kartu Kredit / Debit Visa & Mastercard'
-                    ? 'border-[#ff5a00] bg-[#ff5a00]/5 shadow-xs'
-                    : 'border-[#ececee] bg-[#fafafa] hover:bg-[#ececee]/50'}"
-                >
-                  <div class="flex items-center gap-3.5">
-                    <input
-                      type="radio"
-                      name="paymethod"
-                      value="Kartu Kredit / Debit Visa & Mastercard"
-                      bind:group={paymentMethod}
-                      class="text-[#ff5a00] focus:ring-[#ff5a00] accent-[#ff5a00] cursor-pointer"
-                    />
-                    <div>
-                      <div class="font-semibold text-[#09090b]">
-                        Kartu Kredit / Debit (Visa & Mastercard)
-                      </div>
-                      <div class="text-[12px] text-[#52525b] font-normal">
-                        Enkripsi standar 3D Secure 256-bit
-                      </div>
-                    </div>
-                  </div>
-                  <span
-                    class="text-[11px] font-semibold px-2.5 py-1 bg-white border border-[#ececee] text-[#09090b] rounded-[10px]"
-                    >VISA / MC</span
-                  >
-                </label>
               </div>
             </div>
           </div>
@@ -994,7 +881,7 @@
                 >[ ALUR SETELAH PEMBAYARAN ]</span
               >
               <p class="text-[12px] leading-relaxed text-[#52525b]">
-                Invoice PDF dan e-Faktur terbit secara instan. Tim rekayasa Nexa Digital akan mengaktifkan kanal obrolan dan pelacakan milestone di Portal Klien Anda.
+                Status invoice diperbarui setelah Midtrans mengonfirmasi pembayaran. Tim rekayasa Nexa Digital akan mengaktifkan kanal obrolan dan pelacakan milestone di Portal Klien Anda.
               </p>
             </div>
           </div>

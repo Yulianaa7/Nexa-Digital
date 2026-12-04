@@ -12,8 +12,8 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
-        //
+        $middleware->alias(['billing.access' => \App\Http\Middleware\BillingAccess::class]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
-        //
+        // Use the default Laravel exception handler.
     })->create();

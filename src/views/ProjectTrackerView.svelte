@@ -70,6 +70,7 @@
   }
 </style>
 
+{#if currentOrder}
 <div
   class="{isDarkMode ? 'bg-slate-950 text-slate-100' : 'bg-[#f8fafc] text-slate-800'} min-h-screen font-['Poppins'] antialiased py-8 px-4 sm:px-6 lg:px-8 pb-24 relative transition-colors duration-300"
 >
@@ -556,3 +557,6 @@
     </div>
   </div>
 </div>
+{:else}
+  <p class="p-8 text-center">Belum ada pesanan yang bisa ditampilkan.</p>
+{/if}

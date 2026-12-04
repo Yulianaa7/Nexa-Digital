@@ -3,7 +3,7 @@
  * Base URL: http://127.0.0.1:8000/api
  */
 
-export const API_BASE_URL = 'http://127.0.0.1:8000/api';
+export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || (import.meta.env.DEV ? 'http://127.0.0.1:8000/api' : '/api');
 
 /**
  * Normalisasi data pesanan agar kompatibel dengan seluruh komponen UI frontend
@@ -82,14 +82,16 @@ export function normalizeOrder(raw) {
  */
 async function request(endpoint, options = {}) {
   const url = `${API_BASE_URL}${endpoint}`;
+  const session = JSON.parse(localStorage.getItem('nexa_auth_session_v2') || 'null');
   const headers = {
+    ...(session?.token ? { Authorization: 'Bearer ' + session.token } : {}),
     'Accept': 'application/json',
     'Content-Type': 'application/json',
     ...(options.headers || {})
   };
 
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 6000); // 6 detik timeout
+  const timeoutId = setTimeout(() => controller.abort(), 25000);
 
   try {
     const response = await fetch(url, {
@@ -329,4 +331,13 @@ export async function logoutApi(token) {
       Authorization: `Bearer ${token}`
     }
   });
+}
+
+export async function openMidtrans(orderId) {
+  const result = await request('/orders/' + encodeURIComponent(orderId) + '/checkout', { method: 'POST' });
+  window.location.assign(result.url);
+}
+
+export function sendInvoiceEmail(orderId) {
+  return request('/orders/' + encodeURIComponent(orderId) + '/invoice-email', { method: 'POST' });
 }

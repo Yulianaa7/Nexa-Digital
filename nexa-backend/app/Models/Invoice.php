@@ -14,6 +14,7 @@ class Invoice extends Model
         'invoice_number',
         'order_id',
         'issue_date',
+        'email_pending_at',
         'due_date',
         'customer_name',
         'customer_email',

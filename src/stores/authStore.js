@@ -7,7 +7,7 @@ import {
   loginUnifiedApi,
   logoutApi
 } from '../lib/services/apiService';
-import { showToast, navigateTo } from './marketplaceStore';
+import { showToast, navigateTo, orders, invoices, syncWithBackend } from './marketplaceStore';
 
 // Kunci penyimpanan sesi tunggal (Mutually Exclusive)
 const SESSION_STORAGE_KEY = 'nexa_auth_session_v2';
@@ -58,6 +58,11 @@ if (typeof window !== 'undefined') {
     try {
       if (val) localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(val));
       else localStorage.removeItem(SESSION_STORAGE_KEY);
+      if (import.meta.env.PROD) {
+        orders.set([]);
+        invoices.set([]);
+      }
+      if (val) syncWithBackend();
     } catch (e) {}
   });
 }
@@ -90,6 +95,10 @@ export async function loginClient(email, password) {
       return { success: true, user: res.user };
     }
   } catch (err) {
+    if (import.meta.env.PROD) {
+      showToast(err.message, 'error');
+      return { success: false, error: err.message };
+    }
     // Fallback offline bila koneksi database terputus
     if (email === 'rian.hidayat@startupkita.id' && password === 'client123') {
       const demoUser = {
@@ -137,6 +146,10 @@ export async function registerClient(payload) {
       return { success: true, user: res.user };
     }
   } catch (err) {
+    if (import.meta.env.PROD) {
+      showToast(err.message, 'error');
+      return { success: false, error: err.message };
+    }
     const newUser = {
       id: Date.now(),
       name: payload.name,
@@ -194,6 +207,10 @@ export async function loginAdmin(email, password) {
       return { success: true, user: res.user };
     }
   } catch (err) {
+    if (import.meta.env.PROD) {
+      showToast(err.message, 'error');
+      return { success: false, error: err.message };
+    }
     // Fallback offline
     if (email === 'admin@nexadigital.id' && password === 'admin123') {
       const demoAdmin = {
@@ -259,6 +276,10 @@ export async function loginPegawai(email, password) {
       return { success: true, user: res.user };
     }
   } catch (err) {
+    if (import.meta.env.PROD) {
+      showToast(err.message, 'error');
+      return { success: false, error: err.message };
+    }
     // Fallback offline bila koneksi database terputus
     if (email === 'pegawai@nexadigital.id' && password === 'pegawai123') {
       const demoPegawai = {
@@ -327,6 +348,10 @@ export async function loginUnified(email, password, selectedRole = 'auto') {
       return { success: true, user };
     }
   } catch (err) {
+    if (import.meta.env.PROD) {
+      showToast(err.message, 'error');
+      return { success: false, error: err.message };
+    }
     // Mode Offline Fallback jika backend tidak tersambung
     const trimmedEmail = (email || '').trim().toLowerCase();
     const trimmedPass = (password || '').trim();
