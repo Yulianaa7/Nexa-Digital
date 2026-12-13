@@ -44,6 +44,7 @@ Pada **Environment Variables**, isi pengaturan backend berikut.
 | `MAIL_HOST`, `MAIL_PORT`, `MAIL_SCHEME` | Misalnya `smtp-relay.brevo.com`, `587`, `smtp` |
 | `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_FROM_ADDRESS`, `MAIL_FROM_NAME` | Login SMTP, kunci SMTP, email pengirim terverifikasi dan `Nexa Digital` |
 | `MIDTRANS_SERVER_KEY`, `MIDTRANS_PRODUCTION` | Server Key Sandbox Midtrans dan `false` |
+| `MIDTRANS_SIGNATURE_SECRET_KEY` | Signature Secret Key dari Midtrans Sandbox untuk memverifikasi notifikasi pembayaran |
 | `INVOICE_CRON_SECRET` | Nilai acak privat. Buat di PowerShell dengan `php -r "echo bin2hex(random_bytes(32));"` |
 
 Klik **Deploy**. Buka web dan tambahkan `/api/health` ke alamatnya. Respons API harus memuat `"status":"ok"`. Daftar akun klien untuk memeriksa koneksi database.

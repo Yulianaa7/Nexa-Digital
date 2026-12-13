@@ -39,7 +39,13 @@ class BillingTest extends TestCase
     {
         $order = $this->placeOrder();
         $this->assertEquals(1665000, $order->total);
-        config(['services.midtrans.key' => 'test-key']);
+        $serverKey = 'test-server-key';
+        $signatureSecret = 'test-signature-secret';
+        config([
+            'services.midtrans.key' => $serverKey,
+            'services.midtrans.signature_secret_key' => null,
+            'services.midtrans.production' => false,
+        ]);
         $url = 'https://app.sandbox.midtrans.com/snap/test';
         Http::fake([
             'app.sandbox.midtrans.com/*' => Http::response(['redirect_url' => $url], 201),
@@ -52,11 +58,19 @@ class BillingTest extends TestCase
         $this->postJson("/api/orders/{$order->id}/checkout")->assertOk();
         Http::assertSentCount(1);
         $reference = $order->fresh()->gateway_reference;
+        $signedFields = $reference . '200' . '1665000.00';
         $notification = ['order_id' => $reference, 'status_code' => '200', 'gross_amount' => '1665000.00',
-            'signature_key' => 'invalid'];
+            'signature_key' => hash('sha512', $signedFields . $serverKey)];
+        $this->postJson('/api/midtrans/notification', $notification)->assertServiceUnavailable();
+        config(['services.midtrans.signature_secret_key' => $signatureSecret]);
         $this->postJson('/api/midtrans/notification', $notification)->assertForbidden();
-        $notification['signature_key'] = hash('sha512', $reference . '2001665000.00test-key');
+        Http::assertSentCount(1);
+        $this->assertSame('PENDING', Invoice::sole()->status);
+
+        $notification['signature_key'] = hash('sha512', $signedFields . $signatureSecret);
         $this->postJson('/api/midtrans/notification', $notification)->assertOk();
+        Http::assertSent(fn ($request) => $request->url() === "https://api.sandbox.midtrans.com/v2/{$reference}/status"
+            && $request->hasHeader('Authorization', 'Basic ' . base64_encode($serverKey . ':')));
         $this->postJson('/api/midtrans/notification', $notification)->assertOk();
         $this->assertSame('PAID', $order->fresh()->payment_status);
         $this->assertSame('PAID', Invoice::sole()->status);

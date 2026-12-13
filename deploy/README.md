@@ -42,6 +42,7 @@ MAIL_PASSWORD=KUNCI_SMTP_BREVO
 MAIL_FROM_ADDRESS=pengirim@domain-anda.id
 MAIL_FROM_NAME="Nexa Digital"
 MIDTRANS_SERVER_KEY=SERVER_KEY_SANDBOX_ANDA
+MIDTRANS_SIGNATURE_SECRET_KEY=SIGNATURE_SECRET_KEY_SANDBOX_ANDA
 MIDTRANS_PRODUCTION=false
 ```
 
@@ -80,11 +81,11 @@ Cron memanggil scheduler Laravel setiap menit. Tugas `invoices:deliver` berjalan
 
 ## Midtrans Sandbox dan verifikasi
 
-Atur **Payment Notification URL** di dashboard Sandbox ke `https://HOSTNAME_ANDA/api/midtrans/notification`. Pilih Server Key dari lingkungan Sandbox. Untuk demo, gunakan metode pembayaran uji dari simulator Midtrans. [Panduan pengujian Midtrans](https://docs.midtrans.com/docs/testing-payment-on-sandbox)
+Atur **Payment Notification URL** di dashboard Sandbox ke `https://HOSTNAME_ANDA/api/midtrans/notification`. Gunakan Server Key dan Signature Secret Key dari akun Sandbox yang sama. Untuk demo, gunakan metode pembayaran uji dari simulator Midtrans. [Panduan pengujian Midtrans](https://docs.midtrans.com/docs/testing-payment-on-sandbox)
 
 1. Buka `https://HOSTNAME_ANDA/api/health` lalu daftar sebagai klien, pilih paket dan checkout menggunakan email tujuan yang Anda kontrol.
 2. Pastikan halaman beralih ke Snap dan invoice berstatus PENDING. Selesaikan simulasi, periksa respons webhook HTTP 200 di dashboard Midtrans, lalu muat ulang portal klien dan periksa status PAID.
 3. Periksa email tujuan setelah siklus lima menit berikutnya. Tombol email di halaman invoice dapat mengirim ulang saat diminta. Gunakan invoice uji PENDING yang jatuh tempo untuk menguji reminder dan periksa bahwa siklus berikutnya tidak mengulanginya.
 4. Untuk pengembangan lokal, jalankan `php artisan migrate` dan `php artisan schedule:work` dari direktori backend. URL publik HTTPS tetap diperlukan agar Midtrans dapat menghubungi webhook.
 
-Server Key, kata sandi SMTP dan kredensial database hanya diperlukan pada backend. Build frontend memakai `/api` pada hostname yang sama.
+Server Key, Signature Secret Key, kata sandi SMTP dan kredensial database hanya diperlukan pada backend. Build frontend memakai `/api` pada hostname yang sama.
